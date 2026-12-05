@@ -39,13 +39,14 @@ public sealed class TrackEntry
 public sealed class OutputRow
 {
     public bool IsGroupHeader { get; init; }
-    public bool IsInGroup { get; init; }
+    public int IndentLevel { get; init; }
     public int GroupId { get; init; }
 
     public required int NumberStart { get; init; }
     public required int NumberEnd { get; init; }
     public required int Count { get; init; }
 
+    public string PrefixPathLabel { get; init; } = string.Empty;
     public required string NumberLabel { get; init; }
     public string ArtistLabel { get; init; } = string.Empty;
     public required string PathLabel { get; init; }
@@ -56,6 +57,10 @@ public sealed class OutputRow
     public required string FirstFullPath { get; init; }
     public required string FolderPath { get; init; }
 
+    public bool IsIndented => IndentLevel > 0;
+    public double IndentLeftMargin => IndentLevel * 14.0;
+    public int IndentLeftPx => IndentLevel * 12;
+
     public string DisplayLine
     {
         get
@@ -64,6 +69,9 @@ public sealed class OutputRow
                 return string.IsNullOrEmpty(GroupMetaLabel) ? PathLabel : $"{PathLabel} [{GroupMetaLabel}]";
 
             string dur = string.IsNullOrEmpty(DurationLabel) ? string.Empty : $"  [{DurationLabel}]";
+            if (!string.IsNullOrEmpty(PrefixPathLabel))
+                return $"{PrefixPathLabel} - {NumberLabel} - {ArtistLabel}{PathLabel}{CountLabel}{dur}";
+
             return $"{NumberLabel} - {ArtistLabel}{PathLabel}{CountLabel}{dur}";
         }
     }
@@ -136,6 +144,8 @@ public sealed class AppSettings
     public bool PadZeros { get; set; } = true;
     public bool IncludeHidden { get; set; }
     public bool CompactPrint { get; set; }
+    public bool CompactShowLastFile { get; set; }
+    public bool ShowFileExtension { get; set; }
     public bool GroupByFolder { get; set; }
     public bool ShowDuration { get; set; } = true;
     public bool ShowArtist { get; set; }

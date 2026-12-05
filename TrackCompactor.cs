@@ -23,6 +23,57 @@ public static partial class TrackCompactor
         public string Artist { get; init; } = string.Empty;
     }
 
+    private interface ITreeNode
+    {
+        int NumberStart { get; }
+        int NumberEnd { get; }
+        int TotalFiles { get; }
+        TimeSpan? TotalDuration { get; }
+        string FirstFullPath { get; }
+        string FolderPath { get; }
+    }
+
+    private sealed class ItemNode : ITreeNode
+    {
+        public required LogicalItem Item { get; init; }
+        public int NumberStart => Item.First.Number;
+        public int NumberEnd => Item.Last.Number;
+        public int TotalFiles => Item.Count;
+        public TimeSpan? TotalDuration => Item.Duration;
+        public string FirstFullPath => Item.First.FullPath;
+        public string FolderPath => Item.First.FolderPath;
+    }
+
+    private sealed class FolderNode : ITreeNode
+    {
+        public required string SegmentName { get; init; }
+        public required string FolderPath { get; init; }
+        public List<ITreeNode> Children { get; } = new();
+
+        public int NumberStart => Children[0].NumberStart;
+        public int NumberEnd => Children[^1].NumberEnd;
+        public int TotalFiles => Children.Sum(c => c.TotalFiles);
+        public string FirstFullPath => Children[0].FirstFullPath;
+
+        public TimeSpan? TotalDuration
+        {
+            get
+            {
+                TimeSpan sum = TimeSpan.Zero;
+                bool any = false;
+                foreach (var c in Children)
+                {
+                    if (c.TotalDuration is TimeSpan d)
+                    {
+                        sum += d;
+                        any = true;
+                    }
+                }
+                return any ? sum : null;
+            }
+        }
+    }
+
     public static List<OutputRow> BuildRows(IReadOnlyList<TrackEntry> tracks, AppSettings settings)
     {
         var result = new List<OutputRow>();
@@ -34,127 +85,235 @@ public static partial class TrackCompactor
         if (!settings.GroupByFolder)
         {
             foreach (var item in items)
-                result.Add(CreateTrackRow(item, settings, isInGroup: false, groupId: 0));
+                result.Add(CreateFlatTrackRow(item, settings));
             return result;
         }
 
-        // Группируем только подряд идущие записи одной папки, чтобы нумерация L-528 никогда не сбивалась
-        var seenFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        int groupId = 0;
-        int i = 0;
-
-        while (i < items.Count)
+        // Строим дерево вложенных каталогов в точном порядке FAT (без пересортировки)
+        var rootChildren = new List<ITreeNode>();
+        foreach (var item in items)
         {
-            string folder = items[i].First.FolderPath;
-            int j = i + 1;
-            while (j < items.Count && string.Equals(items[j].First.FolderPath, folder, StringComparison.OrdinalIgnoreCase))
-                j++;
+            var segments = SplitSegments(item.First.FolderPath);
+            AppendItemToTree(rootChildren, segments, 0, item);
+        }
 
-            groupId++;
-            bool isContinuation = !seenFolders.Add(folder);
+        var seenFolderPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int groupId = 0;
 
-            int totalFiles = 0;
-            TimeSpan sumDuration = TimeSpan.Zero;
-            bool hasDuration = false;
-            for (int k = i; k < j; k++)
-            {
-                totalFiles += items[k].Count;
-                if (items[k].Duration is TimeSpan d)
-                {
-                    sumDuration += d;
-                    hasDuration = true;
-                }
-            }
-
-            var firstTrack = items[i].First;
-            var lastTrack = items[j - 1].Last;
-            string rangeText = firstTrack.Number == lastTrack.Number
-                ? firstTrack.NumberFormatted
-                : $"{firstTrack.NumberFormatted}–{lastTrack.NumberFormatted}";
-
-            string folderTitle = FormatFolderHeaderTitle(folder, settings.PathMode);
-            if (isContinuation)
-                folderTitle += " (продолжение)";
-
-            var metaParts = new List<string> { rangeText, $"{totalFiles} шт." };
-            string durText = settings.ShowDuration && hasDuration ? AudioMetadataReader.FormatDuration(sumDuration) : string.Empty;
-            if (!string.IsNullOrEmpty(durText))
-                metaParts.Add(durText);
-
-            result.Add(new OutputRow
-            {
-                IsGroupHeader = true,
-                IsInGroup = false,
-                GroupId = groupId,
-                NumberStart = firstTrack.Number,
-                NumberEnd = lastTrack.Number,
-                Count = totalFiles,
-                NumberLabel = rangeText,
-                PathLabel = folderTitle,
-                CountLabel = $"{totalFiles} шт.",
-                DurationLabel = durText,
-                GroupMetaLabel = string.Join(" • ", metaParts),
-                FirstFullPath = firstTrack.FullPath,
-                FolderPath = folder
-            });
-
-            for (int k = i; k < j; k++)
-                result.Add(CreateTrackRow(items[k], settings, isInGroup: true, groupId: groupId));
-
-            i = j;
+        foreach (var node in rootChildren)
+        {
+            EmitTreeNode(node, indentLevel: 0, prefixParts: Array.Empty<string>(), settings, seenFolderPaths, ref groupId, result);
         }
 
         return result;
     }
+
+    private static string[] SplitSegments(string folderPath)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath))
+            return Array.Empty<string>();
+
+        return folderPath.Split(
+            new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+            StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    private static void AppendItemToTree(List<ITreeNode> levelNodes, string[] segments, int depth, LogicalItem item)
+    {
+        if (depth >= segments.Length)
+        {
+            levelNodes.Add(new ItemNode { Item = item });
+            return;
+        }
+
+        string seg = segments[depth];
+        string subPath = string.Join(Path.DirectorySeparatorChar, segments.Take(depth + 1));
+
+        // Объединяем только с последним узлом, если это та же папка — порядок номеров остаётся нетронутым
+        if (levelNodes.Count > 0 &&
+            levelNodes[^1] is FolderNode lastFolder &&
+            string.Equals(lastFolder.SegmentName, seg, StringComparison.OrdinalIgnoreCase))
+        {
+            AppendItemToTree(lastFolder.Children, segments, depth + 1, item);
+        }
+        else
+        {
+            var folderNode = new FolderNode
+            {
+                SegmentName = seg,
+                FolderPath = subPath
+            };
+            levelNodes.Add(folderNode);
+            AppendItemToTree(folderNode.Children, segments, depth + 1, item);
+        }
+    }
+
+    private static void EmitTreeNode(
+        ITreeNode node,
+        int indentLevel,
+        IReadOnlyList<string> prefixParts,
+        AppSettings settings,
+        HashSet<string> seenFolderPaths,
+        ref int groupId,
+        List<OutputRow> output)
+    {
+        if (node is ItemNode itemNode)
+        {
+            string prefixText = prefixParts.Count > 0 ? string.Join(" - ", prefixParts) : string.Empty;
+            output.Add(CreateGroupedLeafRow(itemNode.Item, prefixText, indentLevel, groupId, settings));
+            return;
+        }
+
+        if (node is FolderNode folderNode)
+        {
+            // Если в каталоге (и его подкаталогах) осталась только 1 итоговая строка — схлопываем её в одну строку
+            if (TryGetSingleLeaf(folderNode, out var singleLeaf, out var chainSegments))
+            {
+                var allParts = new List<string>(prefixParts.Count + chainSegments.Count);
+                allParts.AddRange(prefixParts);
+                allParts.AddRange(chainSegments);
+                string prefixText = string.Join(" - ", allParts);
+
+                output.Add(CreateGroupedLeafRow(singleLeaf.Item, prefixText, indentLevel, groupId, settings));
+                return;
+            }
+
+            // Несколько элементов: выводим заголовок каталога и вложенных детей
+            int currentGroupId = ++groupId;
+            bool isContinuation = !seenFolderPaths.Add(folderNode.FolderPath);
+
+            var titleParts = new List<string>(prefixParts.Count + 1);
+            titleParts.AddRange(prefixParts);
+            titleParts.Add(folderNode.SegmentName);
+            string title = string.Join(" - ", titleParts);
+            if (isContinuation)
+                title += " (продолжение)";
+
+            string rangeText = folderNode.NumberStart == folderNode.NumberEnd
+                ? FormatNum(folderNode.NumberStart, folderNode.Children[0], settings.PadZeros)
+                : $"{FormatFirstNum(folderNode)}–{FormatLastNum(folderNode)}";
+
+            var metaParts = new List<string> { rangeText, $"{folderNode.TotalFiles} шт." };
+            string durText = settings.ShowDuration && folderNode.TotalDuration is TimeSpan td
+                ? AudioMetadataReader.FormatDuration(td)
+                : string.Empty;
+            if (!string.IsNullOrEmpty(durText))
+                metaParts.Add(durText);
+
+            output.Add(new OutputRow
+            {
+                IsGroupHeader = true,
+                IndentLevel = indentLevel,
+                GroupId = currentGroupId,
+                NumberStart = folderNode.NumberStart,
+                NumberEnd = folderNode.NumberEnd,
+                Count = folderNode.TotalFiles,
+                NumberLabel = rangeText,
+                PathLabel = title,
+                CountLabel = $"{folderNode.TotalFiles} шт.",
+                DurationLabel = durText,
+                GroupMetaLabel = string.Join(" • ", metaParts),
+                FirstFullPath = folderNode.FirstFullPath,
+                FolderPath = folderNode.FolderPath
+            });
+
+            foreach (var child in folderNode.Children)
+            {
+                EmitTreeNode(child, indentLevel + 1, Array.Empty<string>(), settings, seenFolderPaths, ref groupId, output);
+            }
+        }
+    }
+
+    private static bool TryGetSingleLeaf(FolderNode folder, out ItemNode leaf, out List<string> chainSegments)
+    {
+        chainSegments = new List<string> { folder.SegmentName };
+        FolderNode current = folder;
+
+        while (true)
+        {
+            if (current.Children.Count != 1)
+            {
+                leaf = null!;
+                return false;
+            }
+
+            var onlyChild = current.Children[0];
+            if (onlyChild is ItemNode itemNode)
+            {
+                leaf = itemNode;
+                return true;
+            }
+
+            if (onlyChild is FolderNode subFolder)
+            {
+                chainSegments.Add(subFolder.SegmentName);
+                current = subFolder;
+                continue;
+            }
+
+            leaf = null!;
+            return false;
+        }
+    }
+
+    private static string FormatFirstNum(ITreeNode node) => node switch
+    {
+        ItemNode i => i.Item.First.NumberFormatted,
+        FolderNode f => FormatFirstNum(f.Children[0]),
+        _ => node.NumberStart.ToString()
+    };
+
+    private static string FormatLastNum(ITreeNode node) => node switch
+    {
+        ItemNode i => i.Item.Last.NumberFormatted,
+        FolderNode f => FormatLastNum(f.Children[^1]),
+        _ => node.NumberEnd.ToString()
+    };
+
+    private static string FormatNum(int num, ITreeNode firstChild, bool padZeros) =>
+        padZeros ? FormatFirstNum(firstChild) : num.ToString();
 
     public static List<OutputRow> FilterRows(IReadOnlyList<OutputRow> rows, string query)
     {
         if (string.IsNullOrWhiteSpace(query))
             return rows as List<OutputRow> ?? rows.ToList();
 
-        var filtered = new List<OutputRow>();
-        int i = 0;
+        var include = new bool[rows.Count];
+        var headerStack = new Stack<int>();
 
-        while (i < rows.Count)
+        for (int i = 0; i < rows.Count; i++)
         {
-            if (rows[i].IsGroupHeader)
-            {
-                var header = rows[i];
-                int groupId = header.GroupId;
-                int j = i + 1;
-                while (j < rows.Count && !rows[j].IsGroupHeader && rows[j].GroupId == groupId)
-                    j++;
+            var row = rows[i];
+            while (headerStack.Count > 0 && rows[headerStack.Peek()].IndentLevel >= row.IndentLevel)
+                headerStack.Pop();
 
-                if (header.MatchesQuery(query))
+            if (row.MatchesQuery(query))
+            {
+                include[i] = true;
+                foreach (int hIdx in headerStack)
+                    include[hIdx] = true;
+
+                // Если совпал сам заголовок каталога — показываем всё его содержимое
+                if (row.IsGroupHeader)
                 {
-                    for (int k = i; k < j; k++)
-                        filtered.Add(rows[k]);
-                }
-                else
-                {
-                    bool headerAdded = false;
-                    for (int k = i + 1; k < j; k++)
+                    int j = i + 1;
+                    while (j < rows.Count && rows[j].IndentLevel > row.IndentLevel)
                     {
-                        if (rows[k].MatchesQuery(query))
-                        {
-                            if (!headerAdded)
-                            {
-                                filtered.Add(header);
-                                headerAdded = true;
-                            }
-                            filtered.Add(rows[k]);
-                        }
+                        include[j] = true;
+                        j++;
                     }
                 }
+            }
 
-                i = j;
-            }
-            else
-            {
-                if (rows[i].MatchesQuery(query))
-                    filtered.Add(rows[i]);
-                i++;
-            }
+            if (row.IsGroupHeader)
+                headerStack.Push(i);
+        }
+
+        var filtered = new List<OutputRow>();
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (include[i])
+                filtered.Add(rows[i]);
         }
 
         return filtered;
@@ -230,27 +389,15 @@ public static partial class TrackCompactor
         return items;
     }
 
-    private static OutputRow CreateTrackRow(LogicalItem item, AppSettings settings, bool isInGroup, int groupId)
+    private static OutputRow CreateFlatTrackRow(LogicalItem item, AppSettings settings)
     {
         bool isRange = item.Count > 1;
         string numberLabel = isRange
             ? $"({item.First.NumberFormatted} - {item.Last.NumberFormatted})"
             : item.First.NumberFormatted;
 
-        string firstName = Path.GetFileName(item.First.RelativePath);
-        string lastName = Path.GetFileName(item.Last.RelativePath);
-        string filePart = isRange ? $"{firstName} .. {lastName}" : firstName;
-
-        string pathLabel;
-        if (isInGroup)
-        {
-            // Внутри сгруппированного каталога путь папки уже выведен в заголовке — не дублируем его
-            pathLabel = filePart;
-        }
-        else
-        {
-            pathLabel = FormatFlatPath(item.First.FolderPath, filePart, settings.PathMode);
-        }
+        string filePart = FormatFilePart(item, settings);
+        string pathLabel = FormatFlatPath(item.First.FolderPath, filePart, settings.PathMode);
 
         string artistLabel = settings.ShowArtist && !string.IsNullOrEmpty(item.Artist)
             ? $"{item.Artist} — "
@@ -263,11 +410,12 @@ public static partial class TrackCompactor
         return new OutputRow
         {
             IsGroupHeader = false,
-            IsInGroup = isInGroup,
-            GroupId = groupId,
+            IndentLevel = 0,
+            GroupId = 0,
             NumberStart = item.First.Number,
             NumberEnd = item.Last.Number,
             Count = item.Count,
+            PrefixPathLabel = string.Empty,
             NumberLabel = numberLabel,
             ArtistLabel = artistLabel,
             PathLabel = pathLabel,
@@ -276,6 +424,77 @@ public static partial class TrackCompactor
             FirstFullPath = item.First.FullPath,
             FolderPath = item.First.FolderPath
         };
+    }
+
+    private static OutputRow CreateGroupedLeafRow(
+        LogicalItem item,
+        string prefixPathLabel,
+        int indentLevel,
+        int groupId,
+        AppSettings settings)
+    {
+        bool isRange = item.Count > 1;
+        string numberLabel = isRange
+            ? $"({item.First.NumberFormatted} - {item.Last.NumberFormatted})"
+            : item.First.NumberFormatted;
+
+        string filePart = FormatFilePart(item, settings);
+
+        string artistLabel = settings.ShowArtist && !string.IsNullOrEmpty(item.Artist)
+            ? $"{item.Artist} — "
+            : string.Empty;
+
+        string durationLabel = settings.ShowDuration
+            ? AudioMetadataReader.FormatDuration(item.Duration)
+            : string.Empty;
+
+        return new OutputRow
+        {
+            IsGroupHeader = false,
+            IndentLevel = indentLevel,
+            GroupId = groupId,
+            NumberStart = item.First.Number,
+            NumberEnd = item.Last.Number,
+            Count = item.Count,
+            PrefixPathLabel = prefixPathLabel,
+            NumberLabel = numberLabel,
+            ArtistLabel = artistLabel,
+            PathLabel = filePart,
+            CountLabel = isRange ? $" ({item.Count} шт.)" : string.Empty,
+            DurationLabel = durationLabel,
+            FirstFullPath = item.First.FullPath,
+            FolderPath = item.First.FolderPath
+        };
+    }
+
+    private static string FormatFilePart(LogicalItem item, AppSettings settings)
+    {
+        string firstFileName = Path.GetFileName(item.First.RelativePath);
+        string firstDisplay = settings.ShowFileExtension
+            ? firstFileName
+            : Path.GetFileNameWithoutExtension(firstFileName);
+
+        if (item.Count <= 1)
+            return firstDisplay;
+
+        string lastFileName = Path.GetFileName(item.Last.RelativePath);
+        if (settings.CompactShowLastFile)
+        {
+            string lastDisplay = settings.ShowFileExtension
+                ? lastFileName
+                : Path.GetFileNameWithoutExtension(lastFileName);
+            return $"{firstDisplay} .. {lastDisplay}";
+        }
+
+        string lastBase = Path.GetFileNameWithoutExtension(lastFileName);
+        var matches = DigitsRegex().Matches(lastBase);
+        if (matches.Count > 0)
+        {
+            string lastNumToken = matches[^1].Value;
+            return $"{firstDisplay} .. {lastNumToken}";
+        }
+
+        return firstDisplay;
     }
 
     private static string FormatFlatPath(string folderPath, string filePart, PathDisplayMode mode)
@@ -292,20 +511,6 @@ public static partial class TrackCompactor
         }
 
         return $"{folderPath}{Path.DirectorySeparatorChar}{filePart}";
-    }
-
-    private static string FormatFolderHeaderTitle(string folderPath, PathDisplayMode mode)
-    {
-        if (string.IsNullOrEmpty(folderPath))
-            return "Корень флешки";
-
-        if (mode == PathDisplayMode.ParentAndFileName)
-        {
-            string parentName = Path.GetFileName(folderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            return string.IsNullOrEmpty(parentName) ? folderPath : parentName;
-        }
-
-        return folderPath;
     }
 
     private readonly record struct SeriesKey(string FolderPath, string Extension, string Skeleton);

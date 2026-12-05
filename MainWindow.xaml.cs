@@ -46,9 +46,9 @@ public partial class MainWindow : Window
 
     private static readonly PathModeOption[] PathModeOptions =
     {
-        new(PathDisplayMode.FullRelativePath, "Полный путь (Папка\\Подпапка\\Файл.mp3)"),
-        new(PathDisplayMode.ParentAndFileName, "Вышестоящий каталог (Подпапка\\Файл.mp3)"),
-        new(PathDisplayMode.FileNameOnly, "Только название файла (Файл.mp3)")
+        new(PathDisplayMode.FullRelativePath, "Полный путь (Папка\\Подпапка\\Файл)"),
+        new(PathDisplayMode.ParentAndFileName, "Вышестоящий каталог (Подпапка\\Файл)"),
+        new(PathDisplayMode.FileNameOnly, "Только название файла (Файл)")
     };
 
     private readonly AppSettings _settings;
@@ -88,6 +88,8 @@ public partial class MainWindow : Window
 
         CompactPrintCheck.IsChecked = _settings.CompactPrint;
         GroupByFolderCheck.IsChecked = _settings.GroupByFolder;
+        ShowFileExtensionCheck.IsChecked = _settings.ShowFileExtension;
+        CompactShowLastFileCheck.IsChecked = _settings.CompactShowLastFile;
         ShowDurationCheck.IsChecked = _settings.ShowDuration;
         ShowArtistCheck.IsChecked = _settings.ShowArtist;
 
@@ -463,6 +465,9 @@ public partial class MainWindow : Window
 
         if (PathModeComboBox.SelectedItem is PathModeOption opt)
             _settings.PathMode = opt.Mode;
+
+        _settings.ShowFileExtension = ShowFileExtensionCheck.IsChecked == true;
+        _settings.CompactShowLastFile = CompactShowLastFileCheck.IsChecked == true;
 
         SettingsStore.Save(_settings);
         RebuildOutputRows();

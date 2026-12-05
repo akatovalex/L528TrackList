@@ -19,10 +19,10 @@ public static class PrintAndExportService
         private readonly bool _showPageNumbers;
         private readonly double _pixelsPerDip;
         private readonly Typeface _regularTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-        private readonly Typeface _semiBoldTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+        private readonly Typeface _boldTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
         private readonly Brush _mutedBrush = new SolidColorBrush(Color.FromRgb(100, 116, 139));
-        private readonly Brush _pageNumBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59));
-        private readonly Pen _linePen = new(new SolidColorBrush(Color.FromRgb(203, 213, 225)), 0.75);
+        private readonly Brush _pageNumBrush = new SolidColorBrush(Color.FromRgb(15, 23, 42));
+        private readonly Pen _linePen = new(new SolidColorBrush(Color.FromRgb(203, 213, 225)), 0.85);
 
         public NumberedDocumentPaginator(
             DocumentPaginator inner,
@@ -92,7 +92,7 @@ public static class PrintAndExportService
 
                 if (_showPageNumbers)
                 {
-                    double lineY = h - 34;
+                    double lineY = h - 40;
                     dc.DrawLine(_linePen, new Point(marginX, lineY), new Point(w - marginX, lineY));
 
                     int totalPages = Math.Max(1, PageCount);
@@ -100,8 +100,8 @@ public static class PrintAndExportService
                         $"Стр. {pageNumber + 1} из {totalPages}",
                         CultureInfo.CurrentCulture,
                         FlowDirection.LeftToRight,
-                        _semiBoldTypeface,
-                        8.5,
+                        _boldTypeface,
+                        11.5,
                         _pageNumBrush,
                         _pixelsPerDip);
 
@@ -113,7 +113,7 @@ public static class PrintAndExportService
                         CultureInfo.CurrentCulture,
                         FlowDirection.LeftToRight,
                         _regularTypeface,
-                        8.2,
+                        8.5,
                         _mutedBrush,
                         _pixelsPerDip)
                     {
@@ -121,7 +121,7 @@ public static class PrintAndExportService
                         MaxLineCount = 1,
                         Trimming = TextTrimming.CharacterEllipsis
                     };
-                    dc.DrawText(leftText, new Point(marginX, lineY + 6));
+                    dc.DrawText(leftText, new Point(marginX, lineY + 8));
                 }
             }
 
@@ -144,7 +144,7 @@ public static class PrintAndExportService
         double pageWidth = dialog.PrintableAreaWidth > 100 ? dialog.PrintableAreaWidth : 793.7;
         double pageHeight = dialog.PrintableAreaHeight > 100 ? dialog.PrintableAreaHeight : 1122.5;
         const double sideMargin = 36;
-        double bottomMargin = settings.PrintPageNumbers ? 50 : 36;
+        double bottomMargin = settings.PrintPageNumbers ? 56 : 36;
         int cols = settings.PrintColumns == 2 ? 2 : 1;
 
         var doc = new FlowDocument
@@ -168,6 +168,7 @@ public static class PrintAndExportService
         var groupBorder = new SolidColorBrush(Color.FromRgb(59, 130, 246));
         var mutedBrush = new SolidColorBrush(Color.FromRgb(100, 116, 139));
         var artistBrush = new SolidColorBrush(Color.FromRgb(71, 85, 105));
+        var prefixBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59));
         var separatorBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240));
         var monoFont = new FontFamily("Consolas");
 
@@ -199,11 +200,13 @@ public static class PrintAndExportService
 
         foreach (var row in rows)
         {
+            double indentPx = row.IndentLevel * 12.0;
+
             if (row.IsGroupHeader)
             {
                 var gp = new Paragraph
                 {
-                    Margin = new Thickness(0, 7, 0, 2.5),
+                    Margin = new Thickness(indentPx, row.IndentLevel == 0 ? 7 : 4, 0, 2),
                     Padding = new Thickness(7, 3.5, 7, 3.5),
                     Background = groupBg,
                     BorderBrush = groupBorder,
@@ -238,13 +241,22 @@ public static class PrintAndExportService
 
             var p = new Paragraph
             {
-                Margin = new Thickness(row.IsInGroup ? 8 : 0, folderChanged ? 4.5 : 0.6, 0, 0.6),
+                Margin = new Thickness(indentPx, folderChanged ? 4.5 : 0.6, 0, 0.6),
                 Padding = new Thickness(0, folderChanged ? 3.5 : 0.8, 0, 1.2),
                 BorderBrush = separatorBrush,
                 BorderThickness = folderChanged ? new Thickness(0, 0.9, 0, 0.4) : new Thickness(0, 0, 0, 0.4),
                 LineHeight = settings.PrintFontSize * 1.34,
                 KeepTogether = true
             };
+
+            if (!string.IsNullOrEmpty(row.PrefixPathLabel))
+            {
+                p.Inlines.Add(new Run($"{row.PrefixPathLabel} — ")
+                {
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = prefixBrush
+                });
+            }
 
             p.Inlines.Add(new Run($"{row.NumberLabel} ")
             {
@@ -319,7 +331,7 @@ public static class PrintAndExportService
         string metaSummary = BuildSummaryLine(scan, rows, settings, modeTitle);
         string footerLabel = $"L-528 • {scan.VolumeLabel} • {DateTime.Now:dd.MM.yyyy}".Replace("\\", "\\\\").Replace("\"", "\\\"");
 
-        var sb = new StringBuilder(rows.Count * 140);
+        var sb = new StringBuilder(rows.Count * 150);
         sb.AppendLine("<!DOCTYPE html>");
         sb.AppendLine("<html lang=\"ru\">");
         sb.AppendLine("<head>");
@@ -328,11 +340,11 @@ public static class PrintAndExportService
         sb.AppendLine("<style>");
         sb.AppendLine("@page {");
         sb.AppendLine("  size: A4;");
-        sb.AppendLine("  margin: 12mm 12mm 16mm 12mm;");
+        sb.AppendLine("  margin: 12mm 12mm 18mm 12mm;");
         if (settings.PrintPageNumbers)
         {
-            sb.AppendLine($"  @bottom-left {{ content: \"{footerLabel}\"; font-family: 'Segoe UI', Arial, sans-serif; font-size: 8pt; color: #64748b; }}");
-            sb.AppendLine("  @bottom-right { content: \"Стр. \" counter(page) \" из \" counter(pages); font-family: 'Segoe UI', Arial, sans-serif; font-size: 8.5pt; font-weight: 600; color: #1e293b; }");
+            sb.AppendLine($"  @bottom-left {{ content: \"{footerLabel}\"; font-family: 'Segoe UI', Arial, sans-serif; font-size: 8.5pt; color: #64748b; }}");
+            sb.AppendLine("  @bottom-right { content: \"Стр. \" counter(page) \" из \" counter(pages); font-family: 'Segoe UI', Arial, sans-serif; font-size: 11.5pt; font-weight: 700; color: #0f172a; }");
         }
         sb.AppendLine("}");
         sb.AppendLine("* { box-sizing: border-box; }");
@@ -343,12 +355,12 @@ public static class PrintAndExportService
         sb.AppendLine(".btn { padding: 7px 16px; font-size: 13px; font-weight: 600; cursor: pointer; background: #1d4ed8; color: #fff; border: none; border-radius: 6px; white-space: nowrap; }");
         sb.AppendLine(".btn:hover { background: #1e40af; }");
         sb.AppendLine($".list {{ column-count: {cols}; column-gap: 20px; }}");
-        sb.AppendLine(".group { break-inside: avoid; break-after: avoid; page-break-after: avoid; background: #f8fafc; border-left: 3px solid #3b82f6; border-bottom: 1px solid #e2e8f0; padding: 4px 8px; margin: 8px 0 3px 0; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; border-radius: 2px; }");
+        sb.AppendLine(".group { break-inside: avoid; break-after: avoid; page-break-after: avoid; background: #f8fafc; border-left: 3px solid #3b82f6; border-bottom: 1px solid #e2e8f0; padding: 4px 8px; margin: 7px 0 3px 0; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; border-radius: 2px; }");
         sb.AppendLine(".group-title { font-weight: 700; color: #0f172a; overflow-wrap: anywhere; }");
         sb.AppendLine(".group-meta { font-family: Consolas, 'Courier New', monospace; font-size: 0.88em; color: #64748b; white-space: nowrap; }");
         sb.AppendLine(".row { break-inside: avoid; display: flex; align-items: baseline; gap: 6px; padding: 2.2px 2px; border-bottom: 1px solid #f1f5f9; line-height: 1.32; }");
-        sb.AppendLine(".row.indented { padding-left: 10px; }");
         sb.AppendLine(".row.sep { border-top: 1px solid #cbd5e1; margin-top: 5px; padding-top: 4px; }");
+        sb.AppendLine(".prefix { font-weight: 600; color: #1e293b; }");
         sb.AppendLine(".num { font-family: Consolas, 'Courier New', monospace; font-weight: 700; color: #1d4ed8; white-space: nowrap; font-variant-numeric: tabular-nums; }");
         sb.AppendLine(".main { flex: 1; min-width: 0; overflow-wrap: anywhere; }");
         sb.AppendLine(".artist { color: #475569; font-style: italic; }");
@@ -370,9 +382,12 @@ public static class PrintAndExportService
         string? prevFolder = null;
         foreach (var row in rows)
         {
+            int indentPx = row.IndentLevel * 12;
+            string indentAttr = indentPx > 0 ? $" style=\"margin-left: {indentPx}px;\"" : string.Empty;
+
             if (row.IsGroupHeader)
             {
-                sb.Append("<div class=\"group\">");
+                sb.Append($"<div class=\"group\"{indentAttr}>");
                 sb.Append($"<span class=\"group-title\">{WebUtility.HtmlEncode(row.PathLabel)}</span>");
                 if (!string.IsNullOrEmpty(row.GroupMetaLabel))
                     sb.Append($"<span class=\"group-meta\">{WebUtility.HtmlEncode(row.GroupMetaLabel)}</span>");
@@ -386,13 +401,13 @@ public static class PrintAndExportService
                                  prevFolder is not null &&
                                  !string.Equals(prevFolder, row.FolderPath, StringComparison.OrdinalIgnoreCase);
 
-            string cls = "row";
-            if (row.IsInGroup) cls += " indented";
-            if (folderChanged) cls += " sep";
+            string cls = folderChanged ? "row sep" : "row";
 
-            sb.Append($"<div class=\"{cls}\">");
-            sb.Append($"<span class=\"num\">{WebUtility.HtmlEncode(row.NumberLabel)}</span>");
+            sb.Append($"<div class=\"{cls}\"{indentAttr}>");
             sb.Append("<span class=\"main\">");
+            if (!string.IsNullOrEmpty(row.PrefixPathLabel))
+                sb.Append($"<span class=\"prefix\">{WebUtility.HtmlEncode(row.PrefixPathLabel)} — </span>");
+            sb.Append($"<span class=\"num\">{WebUtility.HtmlEncode(row.NumberLabel)}</span> - ");
             if (!string.IsNullOrEmpty(row.ArtistLabel))
                 sb.Append($"<span class=\"artist\">{WebUtility.HtmlEncode(row.ArtistLabel)}</span>");
             sb.Append(WebUtility.HtmlEncode(row.PathLabel));
@@ -420,19 +435,18 @@ public static class PrintAndExportService
 
         foreach (var row in rows)
         {
+            string indent = row.IndentLevel > 0 ? new string(' ', row.IndentLevel * 2) : string.Empty;
+
             if (row.IsGroupHeader)
             {
-                if (!firstLine)
+                if (!firstLine && row.IndentLevel == 0)
                     sb.AppendLine();
+                sb.Append(indent);
                 sb.AppendLine($"=== {row.DisplayLine} ===");
-            }
-            else if (row.IsInGroup)
-            {
-                sb.Append("  ");
-                sb.AppendLine(row.DisplayLine);
             }
             else
             {
+                sb.Append(indent);
                 sb.AppendLine(row.DisplayLine);
             }
 

@@ -274,7 +274,7 @@
                     <CheckBox x:Name="GroupByFolderCheck"
                               Margin="0,0,0,3"
                               Content="Группировать по каталогу"
-                              ToolTip="Выносить название папки в общий заголовок блока (только для подряд идущих файлов, без нарушения нумерации L-528)"
+                              ToolTip="Вложенная группировка по каталогам (если после группировки в ветке остаётся 1 строка, она выводится сразу в строку-заголовок)"
                               Click="QuickToggle_Click" />
                 </WrapPanel>
 
@@ -423,6 +423,13 @@
                                             <TextBlock Grid.Column="1"
                                                        FontSize="12.5"
                                                        TextTrimming="CharacterEllipsis">
+                                                <Run x:Name="PrefixRun"
+                                                     Text="{Binding PrefixPathLabel, Mode=OneWay}"
+                                                     FontWeight="SemiBold"
+                                                     Foreground="{StaticResource TextPrimary}" />
+                                                <Run x:Name="PrefixSepRun"
+                                                     Text=" - "
+                                                     Foreground="{StaticResource TextMuted}" />
                                                 <Run Text="{Binding ArtistLabel, Mode=OneWay}"
                                                      Foreground="{StaticResource TextMuted}"
                                                      FontStyle="Italic" />
@@ -451,8 +458,25 @@
                                             <Setter TargetName="GroupHeaderBorder" Property="Visibility" Value="Visible" />
                                             <Setter TargetName="TrackRowGrid" Property="Visibility" Value="Collapsed" />
                                         </DataTrigger>
-                                        <DataTrigger Binding="{Binding IsInGroup}" Value="True">
-                                            <Setter TargetName="NumberPanel" Property="Margin" Value="10,0,0,0" />
+                                        <DataTrigger Binding="{Binding PrefixPathLabel}" Value="">
+                                            <Setter TargetName="PrefixRun" Property="Text" Value="" />
+                                            <Setter TargetName="PrefixSepRun" Property="Text" Value="" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IndentLevel}" Value="1">
+                                            <Setter TargetName="GroupHeaderBorder" Property="Margin" Value="14,3,0,1" />
+                                            <Setter TargetName="TrackRowGrid" Property="Margin" Value="16,1,2,1" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IndentLevel}" Value="2">
+                                            <Setter TargetName="GroupHeaderBorder" Property="Margin" Value="28,3,0,1" />
+                                            <Setter TargetName="TrackRowGrid" Property="Margin" Value="30,1,2,1" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IndentLevel}" Value="3">
+                                            <Setter TargetName="GroupHeaderBorder" Property="Margin" Value="42,3,0,1" />
+                                            <Setter TargetName="TrackRowGrid" Property="Margin" Value="44,1,2,1" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IndentLevel}" Value="4">
+                                            <Setter TargetName="GroupHeaderBorder" Property="Margin" Value="56,3,0,1" />
+                                            <Setter TargetName="TrackRowGrid" Property="Margin" Value="58,1,2,1" />
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding DurationLabel}" Value="">
                                             <Setter TargetName="DurationText" Property="Visibility" Value="Collapsed" />
@@ -492,13 +516,23 @@
                                        FontWeight="SemiBold"
                                        Margin="0,0,0,8" />
 
-                            <TextBlock Text="Формат пути файла (расширение всегда сохраняется)"
+                            <TextBlock Text="Формат пути файла (без группировки по каталогу)"
                                        Foreground="{StaticResource TextMuted}"
                                        FontSize="11.5"
                                        Margin="0,0,0,4" />
                             <ComboBox x:Name="PathModeComboBox"
                                       Margin="0,0,0,10"
                                       SelectionChanged="DisplaySetting_Changed" />
+
+                            <CheckBox x:Name="ShowFileExtensionCheck"
+                                      Content="Показывать расширение файлов (.mp3, .wma...)"
+                                      Margin="0,0,0,8"
+                                      Click="DisplaySetting_Changed" />
+
+                            <CheckBox x:Name="CompactShowLastFileCheck"
+                                      Content="При сокращении серий показывать полное имя последнего файла"
+                                      Margin="0,0,0,8"
+                                      Click="DisplaySetting_Changed" />
 
                             <CheckBox x:Name="ShowDurationCheck"
                                       Content="Показывать длительность файла и суммарное время"
