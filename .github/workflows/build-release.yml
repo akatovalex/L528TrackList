@@ -1,0 +1,62 @@
+name: Build and Release Windows EXE
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Generate app.ico
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File .\generate-icon.ps1
+
+      - name: Publish single-file self-contained EXE
+        shell: powershell
+        run: dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o publish
+
+      - name: Generate SHA-256 checksum
+        shell: powershell
+        run: |
+          $exePath = "publish\L528TrackList.exe"
+          $hash = (Get-FileHash -Path $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  L528TrackList.exe" | Set-Content -Path "publish\L528TrackList.exe.sha256" -Encoding Ascii
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: L528TrackList-win-x64
+          path: |
+            publish/L528TrackList.exe
+            publish/L528TrackList.exe.sha256
+          if-no-files-found: error
+
+      - name: Create GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          gh release create "$tag" `
+            "publish\L528TrackList.exe" `
+            "publish\L528TrackList.exe.sha256" `
+            --title "L528TrackList $tag" `
+            --generate-notes

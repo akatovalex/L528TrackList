@@ -1,0 +1,515 @@
+<Window x:Class="L528TrackList.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="L-528 TrackList"
+        Width="560"
+        Height="560"
+        MinWidth="460"
+        MinHeight="380"
+        WindowStyle="None"
+        ResizeMode="CanResize"
+        Background="{StaticResource BgMain}"
+        Foreground="{StaticResource TextPrimary}"
+        FontFamily="Segoe UI">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0"
+                      ResizeBorderThickness="5"
+                      GlassFrameThickness="0"
+                      CornerRadius="0" />
+    </WindowChrome.WindowChrome>
+
+    <Border BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" Background="{StaticResource BgMain}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="40" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Единая перетаскиваемая верхняя панель -->
+            <Border Grid.Row="0"
+                    Background="#16161C"
+                    BorderBrush="{StaticResource BorderSubtle}"
+                    BorderThickness="0,0,0,1"
+                    MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+                <Grid Margin="10,0,6,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Вкладки -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Width="20" Height="20" CornerRadius="10" Background="#121216" BorderBrush="#363646" BorderThickness="1" Margin="0,0,8,0">
+                            <Canvas Width="16" Height="16">
+                                <Ellipse Width="2.5" Height="2.5" Fill="{StaticResource AccentBrush}" Canvas.Left="3" Canvas.Top="3.5" />
+                                <Rectangle Width="6.5" Height="1.8" RadiusX="0.9" RadiusY="0.9" Fill="#EAEAF0" Canvas.Left="6.8" Canvas.Top="3.8" />
+                                <Ellipse Width="2.5" Height="2.5" Fill="{StaticResource AccentBrush}" Canvas.Left="3" Canvas.Top="6.8" />
+                                <Rectangle Width="5.2" Height="1.8" RadiusX="0.9" RadiusY="0.9" Fill="#EAEAF0" Canvas.Left="6.8" Canvas.Top="7.1" />
+                                <Ellipse Width="2.5" Height="2.5" Fill="{StaticResource AccentBrush}" Canvas.Left="3" Canvas.Top="10.1" />
+                                <Rectangle Width="6.5" Height="1.8" RadiusX="0.9" RadiusY="0.9" Fill="#EAEAF0" Canvas.Left="6.8" Canvas.Top="10.4" />
+                            </Canvas>
+                        </Border>
+
+                        <RadioButton x:Name="TabListBtn"
+                                     Content="Список"
+                                     GroupName="MainTabs"
+                                     IsChecked="True"
+                                     Style="{StaticResource HeaderTabButton}"
+                                     Checked="Tab_Changed"
+                                     Margin="0,0,4,0" />
+                        <RadioButton x:Name="TabSettingsBtn"
+                                     Content="Настройки"
+                                     GroupName="MainTabs"
+                                     Style="{StaticResource HeaderTabButton}"
+                                     Checked="Tab_Changed" />
+                    </StackPanel>
+
+                    <!-- Кнопки управления окном (только векторный Path) -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Style="{StaticResource HeaderIconButton}"
+                                ToolTip="Обновить список дисков и пересканировать"
+                                Click="RefreshButton_Click"
+                                Margin="0,0,2,0">
+                            <Path Data="M 12.5,6.5 A 5,5 0 1 0 11.4,10.2 M 12.5,3.2 L 12.5,6.7 L 9.0,6.7"
+                                  Width="15" Height="15"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.5"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round" />
+                        </Button>
+
+                        <Button Style="{StaticResource HeaderIconButton}"
+                                ToolTip="Свернуть"
+                                Click="MinimizeButton_Click"
+                                Margin="0,0,2,0">
+                            <Path Data="M 2,7 L 12,7"
+                                  Width="14" Height="14"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.5"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round" />
+                        </Button>
+
+                        <Button Style="{StaticResource CloseIconButton}"
+                                ToolTip="Закрыть"
+                                Click="CloseButton_Click">
+                            <Path Data="M 3,3 L 11,11 M 11,3 L 3,11"
+                                  Width="14" Height="14"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.5"
+                                  StrokeStartLineCap="Round" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Вкладка 1: Список треков -->
+            <Grid x:Name="ListPanel" Grid.Row="1" Margin="12,10,12,12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Выбор флешки / папки -->
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <ComboBox x:Name="DriveComboBox"
+                              Grid.Column="0"
+                              SelectionChanged="DriveComboBox_SelectionChanged" />
+
+                    <Button Grid.Column="1"
+                            Style="{StaticResource ActionButton}"
+                            Width="34" Height="32"
+                            Padding="0"
+                            Margin="6,0,0,0"
+                            ToolTip="Выбрать папку вручную"
+                            Click="BrowseFolderButton_Click">
+                        <Path Data="M 2,4.5 C 2,3.7 2.7,3 3.5,3 L 6.8,3 L 8.3,4.8 L 13.5,4.8 C 14.3,4.8 15,5.5 15,6.3 L 15,12.5 C 15,13.3 14.3,14 13.5,14 L 3.5,14 C 2.7,14 2,13.3 2,12.5 Z"
+                              Width="17" Height="17"
+                              Stroke="{StaticResource TextPrimary}"
+                              StrokeThickness="1.35"
+                              StrokeLineJoin="Round" />
+                    </Button>
+                </Grid>
+
+                <!-- Кнопки печати и экспорта + поиск -->
+                <Grid Grid.Row="1" Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Button x:Name="PrintBtn"
+                            Grid.Column="0"
+                            Style="{StaticResource PrimaryActionButton}"
+                            Click="PrintButton_Click"
+                            IsEnabled="False">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="M 4,6 L 4,2.5 L 12,2.5 L 12,6 M 4,11 L 2.5,11 L 2.5,6.5 L 13.5,6.5 L 13.5,11 L 12,11 M 4.5,9.5 L 11.5,9.5 L 11.5,14 L 4.5,14 Z"
+                                  Width="16" Height="16"
+                                  Stroke="#0E1116"
+                                  StrokeThickness="1.4"
+                                  StrokeLineJoin="Round"
+                                  Margin="0,0,6,0" />
+                            <TextBlock Text="Печать" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="ExportHtmlBtn"
+                            Grid.Column="1"
+                            Style="{StaticResource ActionButton}"
+                            Margin="6,0,0,0"
+                            ToolTip="Сохранить готовый к печати HTML-файл"
+                            Click="ExportHtmlButton_Click"
+                            IsEnabled="False">
+                        <TextBlock Text="HTML" />
+                    </Button>
+
+                    <Button x:Name="ExportTxtBtn"
+                            Grid.Column="2"
+                            Style="{StaticResource ActionButton}"
+                            Margin="6,0,0,0"
+                            ToolTip="Сохранить список в текстовый файл (UTF-8)"
+                            Click="ExportTxtButton_Click"
+                            IsEnabled="False">
+                        <TextBlock Text="TXT" />
+                    </Button>
+
+                    <Button x:Name="CopyBtn"
+                            Grid.Column="3"
+                            Style="{StaticResource ActionButton}"
+                            Margin="6,0,0,0"
+                            ToolTip="Копировать весь список в буфер обмена"
+                            Click="CopyButton_Click"
+                            IsEnabled="False">
+                        <Path Data="M 5.5,5.5 L 13.5,5.5 L 13.5,14.5 L 5.5,14.5 Z M 3.5,11.5 L 2.5,11.5 L 2.5,2.5 L 10.5,2.5 L 10.5,3.5"
+                              Width="16" Height="16"
+                              Stroke="{StaticResource TextPrimary}"
+                              StrokeThickness="1.35"
+                              StrokeLineJoin="Round" />
+                    </Button>
+
+                    <!-- Поиск по списку -->
+                    <Border Grid.Column="4"
+                            Margin="8,0,0,0"
+                            Background="{StaticResource BgControl}"
+                            BorderBrush="{StaticResource BorderSubtle}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Height="30">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="26" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Path Grid.Column="0"
+                                  Data="M 10.2,10.2 L 13.5,13.5 M 11.2,6.8 A 4.4,4.4 0 1 1 2.4,6.8 A 4.4,4.4 0 1 1 11.2,6.8 Z"
+                                  Width="15" Height="15"
+                                  Stroke="{StaticResource TextMuted}"
+                                  StrokeThickness="1.35"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center" />
+
+                            <TextBox x:Name="SearchBox"
+                                     Grid.Column="1"
+                                     Background="Transparent"
+                                     Foreground="{StaticResource TextPrimary}"
+                                     CaretBrush="{StaticResource TextPrimary}"
+                                     BorderThickness="0"
+                                     FontSize="12.5"
+                                     VerticalContentAlignment="Center"
+                                     TextChanged="SearchBox_TextChanged" />
+
+                            <TextBlock x:Name="SearchPlaceholder"
+                                       Grid.Column="1"
+                                       Text="Фильтр..."
+                                       Foreground="{StaticResource TextMuted}"
+                                       FontSize="12"
+                                       VerticalAlignment="Center"
+                                       IsHitTestVisible="False" />
+
+                            <Button x:Name="ClearSearchBtn"
+                                    Grid.Column="2"
+                                    Style="{StaticResource HeaderIconButton}"
+                                    Width="24" Height="24"
+                                    Margin="0,0,2,0"
+                                    Visibility="Collapsed"
+                                    ToolTip="Очистить фильтр"
+                                    Click="ClearSearchButton_Click">
+                                <Path Data="M 3,3 L 9,9 M 9,3 L 3,9"
+                                      Width="12" Height="12"
+                                      Stroke="{StaticResource TextMuted}"
+                                      StrokeThickness="1.4"
+                                      StrokeStartLineCap="Round" />
+                            </Button>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- Галочка сокращённого вывода -->
+                <CheckBox x:Name="CompactPrintCheck"
+                          Grid.Row="2"
+                          Margin="2,9,2,0"
+                          Content="Сокращённый вывод серий (0001 - 0050)"
+                          ToolTip="Объединять подряд идущие файлы одной книги с одинаковым шаблоном имени в диапазон номеров (для печати, экспорта и просмотра)"
+                          Click="CompactPrintCheck_Click" />
+
+                <!-- Строка статуса -->
+                <Grid Grid.Row="3" Margin="2,7,2,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="StatusText"
+                               Grid.Column="0"
+                               Text="Выберите флешку для сканирования"
+                               Foreground="{StaticResource TextMuted}"
+                               FontSize="11.5"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="FeedbackText"
+                               Grid.Column="1"
+                               Foreground="{StaticResource AccentBrush}"
+                               FontSize="11.5"
+                               Margin="8,0,0,0" />
+                </Grid>
+
+                <!-- Предупреждение для NTFS -->
+                <Border x:Name="FsWarningBanner"
+                        Grid.Row="4"
+                        Margin="0,6,0,0"
+                        Padding="8,5"
+                        Background="#241E15"
+                        BorderBrush="#4A3A20"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Visibility="Collapsed">
+                    <TextBlock x:Name="FsWarningText"
+                               Foreground="{StaticResource WarnText}"
+                               FontSize="11.5"
+                               TextWrapping="Wrap" />
+                </Border>
+
+                <!-- Виртуализированный список треков / диапазонов -->
+                <Border Grid.Row="5"
+                        Margin="0,8,0,0"
+                        Background="{StaticResource BgCard}"
+                        BorderBrush="{StaticResource BorderSubtle}"
+                        BorderThickness="1"
+                        CornerRadius="8">
+                    <Grid>
+                        <ListBox x:Name="TracksListBox"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Padding="4"
+                                 Foreground="{StaticResource TextPrimary}"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.CanContentScroll="True"
+                                 VirtualizingPanel.IsVirtualizing="True"
+                                 VirtualizingPanel.VirtualizationMode="Recycling">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="8,4" />
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Setter Property="BorderThickness" Value="0" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <Border x:Name="RowBd"
+                                                        Background="{TemplateBinding Background}"
+                                                        CornerRadius="5"
+                                                        Padding="{TemplateBinding Padding}">
+                                                    <ContentPresenter />
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="RowBd" Property="Background" Value="#21212A" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter TargetName="RowBd" Property="Background" Value="#24334C" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+
+                            <ListBox.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Копировать строку" Click="CopySelectedLine_Click" />
+                                    <MenuItem Header="Показать файл в Проводнике" Click="RevealSelectedFile_Click" />
+                                </ContextMenu>
+                            </ListBox.ContextMenu>
+
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid ToolTip="{Binding DisplayLine}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal">
+                                            <TextBlock Text="{Binding NumberLabel}"
+                                                       FontFamily="Consolas"
+                                                       FontWeight="SemiBold"
+                                                       FontSize="12.5"
+                                                       Foreground="{StaticResource AccentBrush}" />
+                                            <TextBlock Text=" - "
+                                                       FontFamily="Consolas"
+                                                       FontSize="12.5"
+                                                       Foreground="{StaticResource TextMuted}" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding PathLabel}"
+                                                   FontSize="12.5"
+                                                   Foreground="{StaticResource TextPrimary}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="2"
+                                                   Text="{Binding CountLabel}"
+                                                   FontSize="11.5"
+                                                   Foreground="{StaticResource TextMuted}"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <TextBlock x:Name="EmptyListText"
+                                   Text="Аудиофайлы не найдены"
+                                   Foreground="{StaticResource TextMuted}"
+                                   FontSize="13"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   Visibility="Collapsed" />
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- Вкладка 2: Настройки -->
+            <ScrollViewer x:Name="SettingsPanel"
+                          Grid.Row="1"
+                          Margin="12,10,12,12"
+                          VerticalScrollBarVisibility="Auto"
+                          Visibility="Collapsed">
+                <StackPanel>
+                    <!-- Блок 1: Порядок обхода FAT -->
+                    <Border Background="{StaticResource BgCard}"
+                            BorderBrush="{StaticResource BorderSubtle}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="12">
+                        <StackPanel>
+                            <TextBlock Text="Порядок обхода FAT (прошивка L-528)"
+                                       FontSize="12.5"
+                                       FontWeight="SemiBold"
+                                       Margin="0,0,0,8" />
+                            <ComboBox x:Name="OrderModeComboBox"
+                                      SelectionChanged="SettingChanged_Rescan" />
+                            <TextBlock x:Name="OrderModeHint"
+                                       Foreground="{StaticResource TextMuted}"
+                                       FontSize="11.5"
+                                       TextWrapping="Wrap"
+                                       Margin="0,6,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Блок 2: Форматы и нумерация -->
+                    <Border Background="{StaticResource BgCard}"
+                            BorderBrush="{StaticResource BorderSubtle}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="12"
+                            Margin="0,8,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Файлы и нумерация"
+                                       FontSize="12.5"
+                                       FontWeight="SemiBold"
+                                       Margin="0,0,0,8" />
+
+                            <WrapPanel Margin="0,0,0,10">
+                                <CheckBox x:Name="ExtMp3Check" Content=".mp3" Margin="0,0,16,4" Click="SettingChanged_Rescan" />
+                                <CheckBox x:Name="ExtWmaCheck" Content=".wma" Margin="0,0,16,4" Click="SettingChanged_Rescan" />
+                                <CheckBox x:Name="ExtWavCheck" Content=".wav" Margin="0,0,16,4" Click="SettingChanged_Rescan" />
+                                <CheckBox x:Name="ExtFlacCheck" Content=".flac" Margin="0,0,16,4" Click="SettingChanged_Rescan" />
+                            </WrapPanel>
+
+                            <CheckBox x:Name="PadZerosCheck"
+                                      Content="Дополнять номер нулями (001, 002...)"
+                                      Margin="0,0,0,8"
+                                      Click="SettingChanged_Rescan" />
+
+                            <CheckBox x:Name="IncludeHiddenCheck"
+                                      Content="Учитывать скрытые и служебные (._*) файлы"
+                                      Click="SettingChanged_Rescan" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Блок 3: Параметры печати -->
+                    <Border Background="{StaticResource BgCard}"
+                            BorderBrush="{StaticResource BorderSubtle}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="12"
+                            Margin="0,8,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Оформление печати и HTML"
+                                       FontSize="12.5"
+                                       FontWeight="SemiBold"
+                                       Margin="0,0,0,8" />
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="Колонок на листе" Foreground="{StaticResource TextMuted}" FontSize="11.5" Margin="0,0,0,4" />
+                                    <ComboBox x:Name="PrintColumnsComboBox" SelectionChanged="PrintSetting_Changed">
+                                        <ComboBoxItem Content="1 колонка" Tag="1" />
+                                        <ComboBoxItem Content="2 колонки (экономия бумаги)" Tag="2" />
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="Размер шрифта" Foreground="{StaticResource TextMuted}" FontSize="11.5" Margin="0,0,0,4" />
+                                    <ComboBox x:Name="PrintFontSizeComboBox" SelectionChanged="PrintSetting_Changed">
+                                        <ComboBoxItem Content="8 pt (мелкий)" Tag="8" />
+                                        <ComboBoxItem Content="9.5 pt (стандарт)" Tag="9.5" />
+                                        <ComboBoxItem Content="11 pt (крупный)" Tag="11" />
+                                        <ComboBoxItem Content="12.5 pt (очень крупный)" Tag="12.5" />
+                                    </ComboBox>
+                                </StackPanel>
+                            </Grid>
+
+                            <CheckBox x:Name="PrintFolderSeparatorsCheck"
+                                      Content="Тонкий разделитель при смене папки"
+                                      Click="PrintSetting_Changed" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Border>
+</Window>
