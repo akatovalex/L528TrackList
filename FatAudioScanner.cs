@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 
@@ -9,6 +10,8 @@ public static partial class FatAudioScanner
 {
     private const int ErrorFileNotFound = 2;
     private const int ErrorNoMoreFiles = 18;
+    private const int MaxDirectoryDepth = 64;
+    private const int MaxTrackCount = 200_000;
 
     private const uint FileAttributeHidden = 0x00000002;
     private const uint FileAttributeSystem = 0x00000004;
@@ -87,7 +90,7 @@ public static partial class FatAudioScanner
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool FindClose(IntPtr hFindFile);
 
-    public static bool IsSafeLocalPath(string path)
+    public static bool IsSafeLocalPath(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))
             return false;
@@ -95,7 +98,68 @@ public static partial class FatAudioScanner
         if (path.StartsWith(@"\\", StringComparison.Ordinal))
             return false;
 
-        return LocalDrivePathRegex().IsMatch(path);
+        foreach (char c in path)
+        {
+            if (c < 0x20)
+                return false;
+        }
+
+        if (!LocalDrivePathRegex().IsMatch(path))
+            return false;
+
+        try
+        {
+            var full = Path.GetFullPath(path);
+            return !full.StartsWith(@"\\", StringComparison.Ordinal) && LocalDrivePathRegex().IsMatch(full);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static string SanitizeText(string? value, int maxLength = 300)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return string.Empty;
+
+        var sb = new StringBuilder(Math.Min(value.Length, maxLength));
+        bool prevSpace = false;
+
+        foreach (char c in value)
+        {
+            if (IsForbiddenControlOrBidi(c))
+                continue;
+
+            if (char.IsWhiteSpace(c))
+            {
+                if (sb.Length > 0 && !prevSpace)
+                {
+                    sb.Append(' ');
+                    prevSpace = true;
+                }
+                continue;
+            }
+
+            sb.Append(c);
+            prevSpace = false;
+            if (sb.Length >= maxLength)
+                break;
+        }
+
+        return sb.ToString().Trim();
+    }
+
+    private static bool IsForbiddenControlOrBidi(char c)
+    {
+        if (c < 0x20 && c != '\t')
+            return true;
+
+        return c is '\u007F'
+            or '\u061C'
+            or '\u200E' or '\u200F'
+            or (>= '\u202A' and <= '\u202E')
+            or (>= '\u2066' and <= '\u2069');
     }
 
     public static List<DriveOption> GetAvailableDrives()
@@ -112,7 +176,10 @@ public static partial class FatAudioScanner
                 if (!drive.IsReady)
                     continue;
 
-                var label = string.IsNullOrWhiteSpace(drive.VolumeLabel) ? "Без метки" : drive.VolumeLabel.Trim();
+                var label = SanitizeText(drive.VolumeLabel, 64);
+                if (string.IsNullOrEmpty(label))
+                    label = "Без метки";
+
                 var fs = string.IsNullOrWhiteSpace(drive.DriveFormat) ? "?" : drive.DriveFormat;
                 var gb = drive.TotalSize / (1024.0 * 1024.0 * 1024.0);
                 var kind = drive.DriveType == DriveType.Removable ? "USB" : "Диск";
@@ -131,7 +198,6 @@ public static partial class FatAudioScanner
             }
         }
 
-        // Сначала съёмные флешки, затем остальные диски
         result.Sort((a, b) =>
         {
             int byType = b.IsRemovable.CompareTo(a.IsRemovable);
@@ -141,12 +207,55 @@ public static partial class FatAudioScanner
         return result;
     }
 
+    public static Task<ScanResult> ScanStaAsync(
+        string rootPath,
+        ScanOrderMode mode,
+        HashSet<string> allowedExtensions,
+        bool includeHidden,
+        bool padZeros,
+        bool readDuration,
+        bool readArtist,
+        IProgress<string>? progress,
+        CancellationToken ct)
+    {
+        var tcs = new TaskCompletionSource<ScanResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var result = Scan(rootPath, mode, allowedExtensions, includeHidden, padZeros, readDuration, readArtist, progress, ct);
+                tcs.TrySetResult(result);
+            }
+            catch (OperationCanceledException)
+            {
+                tcs.TrySetCanceled(ct);
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetException(ex);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "L528FatScannerSTA"
+        };
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+
+        return tcs.Task;
+    }
+
     public static ScanResult Scan(
         string rootPath,
         ScanOrderMode mode,
         HashSet<string> allowedExtensions,
         bool includeHidden,
         bool padZeros,
+        bool readDuration,
+        bool readArtist,
+        IProgress<string>? progress,
         CancellationToken ct)
     {
         if (!IsSafeLocalPath(rootPath))
@@ -155,14 +264,15 @@ public static partial class FatAudioScanner
         var normalizedRoot = Path.GetFullPath(rootPath).TrimEnd(Path.DirectorySeparatorChar);
         var driveRoot = Path.GetPathRoot(normalizedRoot) ?? normalizedRoot;
 
-        string volumeLabel = string.Empty;
+        string volumeLabel = driveRoot;
         string fileSystem = "Неизвестно";
         try
         {
             var di = new DriveInfo(driveRoot);
             if (di.IsReady)
             {
-                volumeLabel = string.IsNullOrWhiteSpace(di.VolumeLabel) ? driveRoot : di.VolumeLabel.Trim();
+                var cleanLabel = SanitizeText(di.VolumeLabel, 64);
+                volumeLabel = string.IsNullOrEmpty(cleanLabel) ? driveRoot : cleanLabel;
                 fileSystem = di.DriveFormat;
             }
         }
@@ -171,39 +281,57 @@ public static partial class FatAudioScanner
             volumeLabel = driveRoot;
         }
 
+        progress?.Report($"Обход каталогов {rootPath}...");
+
         var rawItems = new List<(string RelativePath, string FullPath, string FolderPath)>();
         int skippedFolders = 0;
+        bool limitReached = false;
 
         switch (mode)
         {
             case ScanOrderMode.FatDfsFilesFirst:
-                TraverseDfsFilesFirst(normalizedRoot, string.Empty, allowedExtensions, includeHidden, rawItems, ref skippedFolders, ct);
+                TraverseDfsFilesFirst(normalizedRoot, string.Empty, 0, allowedExtensions, includeHidden, rawItems, ref skippedFolders, ref limitReached, ct);
                 break;
             case ScanOrderMode.FatDfsEntryOrder:
-                TraverseDfsEntryOrder(normalizedRoot, string.Empty, allowedExtensions, includeHidden, rawItems, ref skippedFolders, ct);
+                TraverseDfsEntryOrder(normalizedRoot, string.Empty, 0, allowedExtensions, includeHidden, rawItems, ref skippedFolders, ref limitReached, ct);
                 break;
             case ScanOrderMode.FatBfs:
-                TraverseBfs(normalizedRoot, allowedExtensions, includeHidden, rawItems, ref skippedFolders, ct);
+                TraverseBfs(normalizedRoot, allowedExtensions, includeHidden, rawItems, ref skippedFolders, ref limitReached, ct);
                 break;
             case ScanOrderMode.FatDfsFoldersFirst:
-                TraverseDfsFoldersFirst(normalizedRoot, string.Empty, allowedExtensions, includeHidden, rawItems, ref skippedFolders, ct);
+                TraverseDfsFoldersFirst(normalizedRoot, string.Empty, 0, allowedExtensions, includeHidden, rawItems, ref skippedFolders, ref limitReached, ct);
                 break;
         }
 
         int width = padZeros ? Math.Max(3, rawItems.Count.ToString().Length) : 1;
         var tracks = new List<TrackEntry>(rawItems.Count);
+        bool needMetadata = readDuration || readArtist;
 
         for (int i = 0; i < rawItems.Count; i++)
         {
-            int num = i + 1;
+            ct.ThrowIfCancellationRequested();
+
             var item = rawItems[i];
+            AudioMetadata meta = default;
+
+            if (needMetadata)
+            {
+                if (i == 0 || (i + 1) % 25 == 0 || i == rawItems.Count - 1)
+                    progress?.Report($"Чтение метаданных: {i + 1} / {rawItems.Count}...");
+
+                meta = AudioMetadataReader.Read(item.FullPath, readDuration, readArtist);
+            }
+
+            int num = i + 1;
             tracks.Add(new TrackEntry
             {
                 Number = num,
                 NumberFormatted = padZeros ? num.ToString().PadLeft(width, '0') : num.ToString(),
-                RelativePath = item.RelativePath,
+                RelativePath = SanitizeText(item.RelativePath, 512),
                 FullPath = item.FullPath,
-                FolderPath = item.FolderPath
+                FolderPath = SanitizeText(item.FolderPath, 400),
+                Duration = meta.Duration,
+                Artist = meta.Artist
             });
         }
 
@@ -214,7 +342,10 @@ public static partial class FatAudioScanner
             FileSystem = fileSystem,
             Mode = mode,
             Tracks = tracks,
-            SkippedFolders = skippedFolders
+            SkippedFolders = skippedFolders,
+            DurationLoaded = readDuration,
+            ArtistLoaded = readArtist,
+            TrackLimitReached = limitReached
         };
     }
 
@@ -253,7 +384,6 @@ public static partial class FatAudioScanner
             bool isReparse = (attrs & FileAttributeReparsePoint) != 0;
             bool isHiddenOrSystem = (attrs & (FileAttributeHidden | FileAttributeSystem)) != 0;
 
-            // Пропускаем симлинки/точки повторной обработки во избежание зацикливания
             if (isReparse)
                 continue;
 
@@ -278,12 +408,20 @@ public static partial class FatAudioScanner
     private static void TraverseDfsFilesFirst(
         string currentDir,
         string relativeDir,
+        int depth,
         HashSet<string> extensions,
         bool includeHidden,
         List<(string RelativePath, string FullPath, string FolderPath)> output,
         ref int skippedFolders,
+        ref bool limitReached,
         CancellationToken ct)
     {
+        if (depth > MaxDirectoryDepth || limitReached)
+        {
+            if (depth > MaxDirectoryDepth) skippedFolders++;
+            return;
+        }
+
         var entries = ReadRawDirectoryEntries(currentDir, includeHidden, ct);
         if (entries is null)
         {
@@ -300,27 +438,42 @@ public static partial class FatAudioScanner
             }
             else if (IsMatchingAudio(entry.Name, extensions))
             {
-                AddFile(currentDir, relativeDir, entry.Name, output);
+                if (!TryAddFile(currentDir, relativeDir, entry.Name, output))
+                {
+                    limitReached = true;
+                    return;
+                }
             }
         }
 
         foreach (var dirName in subDirs)
         {
+            if (limitReached)
+                return;
+
             var nextFull = Path.Combine(currentDir, dirName);
             var nextRel = string.IsNullOrEmpty(relativeDir) ? dirName : Path.Combine(relativeDir, dirName);
-            TraverseDfsFilesFirst(nextFull, nextRel, extensions, includeHidden, output, ref skippedFolders, ct);
+            TraverseDfsFilesFirst(nextFull, nextRel, depth + 1, extensions, includeHidden, output, ref skippedFolders, ref limitReached, ct);
         }
     }
 
     private static void TraverseDfsEntryOrder(
         string currentDir,
         string relativeDir,
+        int depth,
         HashSet<string> extensions,
         bool includeHidden,
         List<(string RelativePath, string FullPath, string FolderPath)> output,
         ref int skippedFolders,
+        ref bool limitReached,
         CancellationToken ct)
     {
+        if (depth > MaxDirectoryDepth || limitReached)
+        {
+            if (depth > MaxDirectoryDepth) skippedFolders++;
+            return;
+        }
+
         var entries = ReadRawDirectoryEntries(currentDir, includeHidden, ct);
         if (entries is null)
         {
@@ -330,15 +483,22 @@ public static partial class FatAudioScanner
 
         foreach (var entry in entries)
         {
+            if (limitReached)
+                return;
+
             if (entry.IsDirectory)
             {
                 var nextFull = Path.Combine(currentDir, entry.Name);
                 var nextRel = string.IsNullOrEmpty(relativeDir) ? entry.Name : Path.Combine(relativeDir, entry.Name);
-                TraverseDfsEntryOrder(nextFull, nextRel, extensions, includeHidden, output, ref skippedFolders, ct);
+                TraverseDfsEntryOrder(nextFull, nextRel, depth + 1, extensions, includeHidden, output, ref skippedFolders, ref limitReached, ct);
             }
             else if (IsMatchingAudio(entry.Name, extensions))
             {
-                AddFile(currentDir, relativeDir, entry.Name, output);
+                if (!TryAddFile(currentDir, relativeDir, entry.Name, output))
+                {
+                    limitReached = true;
+                    return;
+                }
             }
         }
     }
@@ -346,12 +506,20 @@ public static partial class FatAudioScanner
     private static void TraverseDfsFoldersFirst(
         string currentDir,
         string relativeDir,
+        int depth,
         HashSet<string> extensions,
         bool includeHidden,
         List<(string RelativePath, string FullPath, string FolderPath)> output,
         ref int skippedFolders,
+        ref bool limitReached,
         CancellationToken ct)
     {
+        if (depth > MaxDirectoryDepth || limitReached)
+        {
+            if (depth > MaxDirectoryDepth) skippedFolders++;
+            return;
+        }
+
         var entries = ReadRawDirectoryEntries(currentDir, includeHidden, ct);
         if (entries is null)
         {
@@ -362,11 +530,14 @@ public static partial class FatAudioScanner
         var files = new List<string>();
         foreach (var entry in entries)
         {
+            if (limitReached)
+                return;
+
             if (entry.IsDirectory)
             {
                 var nextFull = Path.Combine(currentDir, entry.Name);
                 var nextRel = string.IsNullOrEmpty(relativeDir) ? entry.Name : Path.Combine(relativeDir, entry.Name);
-                TraverseDfsFoldersFirst(nextFull, nextRel, extensions, includeHidden, output, ref skippedFolders, ct);
+                TraverseDfsFoldersFirst(nextFull, nextRel, depth + 1, extensions, includeHidden, output, ref skippedFolders, ref limitReached, ct);
             }
             else if (IsMatchingAudio(entry.Name, extensions))
             {
@@ -376,7 +547,11 @@ public static partial class FatAudioScanner
 
         foreach (var fileName in files)
         {
-            AddFile(currentDir, relativeDir, fileName, output);
+            if (!TryAddFile(currentDir, relativeDir, fileName, output))
+            {
+                limitReached = true;
+                return;
+            }
         }
     }
 
@@ -386,14 +561,21 @@ public static partial class FatAudioScanner
         bool includeHidden,
         List<(string RelativePath, string FullPath, string FolderPath)> output,
         ref int skippedFolders,
+        ref bool limitReached,
         CancellationToken ct)
     {
-        var queue = new Queue<(string FullDir, string RelDir)>();
-        queue.Enqueue((rootDir, string.Empty));
+        var queue = new Queue<(string FullDir, string RelDir, int Depth)>();
+        queue.Enqueue((rootDir, string.Empty, 0));
 
-        while (queue.Count > 0)
+        while (queue.Count > 0 && !limitReached)
         {
-            var (currentDir, relativeDir) = queue.Dequeue();
+            var (currentDir, relativeDir, depth) = queue.Dequeue();
+            if (depth > MaxDirectoryDepth)
+            {
+                skippedFolders++;
+                continue;
+            }
+
             var entries = ReadRawDirectoryEntries(currentDir, includeHidden, ct);
             if (entries is null)
             {
@@ -407,26 +589,34 @@ public static partial class FatAudioScanner
                 {
                     var nextFull = Path.Combine(currentDir, entry.Name);
                     var nextRel = string.IsNullOrEmpty(relativeDir) ? entry.Name : Path.Combine(relativeDir, entry.Name);
-                    queue.Enqueue((nextFull, nextRel));
+                    queue.Enqueue((nextFull, nextRel, depth + 1));
                 }
                 else if (IsMatchingAudio(entry.Name, extensions))
                 {
-                    AddFile(currentDir, relativeDir, entry.Name, output);
+                    if (!TryAddFile(currentDir, relativeDir, entry.Name, output))
+                    {
+                        limitReached = true;
+                        break;
+                    }
                 }
             }
         }
     }
 
-    private static void AddFile(
+    private static bool TryAddFile(
         string currentDir,
         string relativeDir,
         string fileName,
         List<(string RelativePath, string FullPath, string FolderPath)> output)
     {
+        if (output.Count >= MaxTrackCount)
+            return false;
+
         // Расширение файла всегда сохраняется
         var relPath = string.IsNullOrEmpty(relativeDir) ? fileName : Path.Combine(relativeDir, fileName);
         var fullPath = Path.Combine(currentDir, fileName);
         output.Add((relPath, fullPath, relativeDir));
+        return true;
     }
 
     private static bool IsMatchingAudio(string fileName, HashSet<string> extensions)

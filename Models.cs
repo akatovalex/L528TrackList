@@ -8,7 +8,19 @@ public enum ScanOrderMode
     FatDfsFoldersFirst = 3
 }
 
+public enum PathDisplayMode
+{
+    FullRelativePath = 0,
+    ParentAndFileName = 1,
+    FileNameOnly = 2
+}
+
 public sealed record ScanOrderOption(ScanOrderMode Mode, string Title, string Hint)
+{
+    public override string ToString() => Title;
+}
+
+public sealed record PathModeOption(PathDisplayMode Mode, string Title)
 {
     public override string ToString() => Title;
 }
@@ -20,30 +32,48 @@ public sealed class TrackEntry
     public required string RelativePath { get; init; }
     public required string FullPath { get; init; }
     public required string FolderPath { get; init; }
-
-    public string DisplayLine => $"{NumberFormatted} - {RelativePath}";
+    public TimeSpan? Duration { get; init; }
+    public string Artist { get; init; } = string.Empty;
 }
 
 public sealed class OutputRow
 {
+    public bool IsGroupHeader { get; init; }
+    public bool IsInGroup { get; init; }
+    public int GroupId { get; init; }
+
     public required int NumberStart { get; init; }
     public required int NumberEnd { get; init; }
     public required int Count { get; init; }
+
     public required string NumberLabel { get; init; }
+    public string ArtistLabel { get; init; } = string.Empty;
     public required string PathLabel { get; init; }
-    public required string CountLabel { get; init; }
+    public string CountLabel { get; init; } = string.Empty;
+    public string DurationLabel { get; init; } = string.Empty;
+    public string GroupMetaLabel { get; init; } = string.Empty;
+
     public required string FirstFullPath { get; init; }
     public required string FolderPath { get; init; }
 
-    public bool IsRange => Count > 1;
-    public string DisplayLine => $"{NumberLabel} - {PathLabel}{CountLabel}";
+    public string DisplayLine
+    {
+        get
+        {
+            if (IsGroupHeader)
+                return string.IsNullOrEmpty(GroupMetaLabel) ? PathLabel : $"{PathLabel} [{GroupMetaLabel}]";
+
+            string dur = string.IsNullOrEmpty(DurationLabel) ? string.Empty : $"  [{DurationLabel}]";
+            return $"{NumberLabel} - {ArtistLabel}{PathLabel}{CountLabel}{dur}";
+        }
+    }
 
     public bool MatchesQuery(string query)
     {
         if (DisplayLine.Contains(query, StringComparison.OrdinalIgnoreCase))
             return true;
 
-        if (int.TryParse(query, out int number) && number >= NumberStart && number <= NumberEnd)
+        if (!IsGroupHeader && int.TryParse(query, out int number) && number >= NumberStart && number <= NumberEnd)
             return true;
 
         return false;
@@ -68,6 +98,27 @@ public sealed class ScanResult
     public required ScanOrderMode Mode { get; init; }
     public required List<TrackEntry> Tracks { get; init; }
     public required int SkippedFolders { get; init; }
+    public required bool DurationLoaded { get; init; }
+    public required bool ArtistLoaded { get; init; }
+    public required bool TrackLimitReached { get; init; }
+
+    public TimeSpan? TotalDuration
+    {
+        get
+        {
+            TimeSpan sum = TimeSpan.Zero;
+            bool any = false;
+            foreach (var t in Tracks)
+            {
+                if (t.Duration is TimeSpan d)
+                {
+                    sum += d;
+                    any = true;
+                }
+            }
+            return any ? sum : null;
+        }
+    }
 }
 
 public sealed class AppSettings
@@ -81,9 +132,13 @@ public sealed class AppSettings
 
     public string LastSourcePath { get; set; } = string.Empty;
     public ScanOrderMode OrderMode { get; set; } = ScanOrderMode.FatDfsFilesFirst;
+    public PathDisplayMode PathMode { get; set; } = PathDisplayMode.FullRelativePath;
     public bool PadZeros { get; set; } = true;
     public bool IncludeHidden { get; set; }
     public bool CompactPrint { get; set; }
+    public bool GroupByFolder { get; set; }
+    public bool ShowDuration { get; set; } = true;
+    public bool ShowArtist { get; set; }
 
     public bool ExtMp3 { get; set; } = true;
     public bool ExtWma { get; set; }
@@ -93,6 +148,7 @@ public sealed class AppSettings
     public int PrintColumns { get; set; } = 1;
     public double PrintFontSize { get; set; } = 9.5;
     public bool PrintFolderSeparators { get; set; } = true;
+    public bool PrintPageNumbers { get; set; } = true;
 
     public HashSet<string> GetActiveExtensions()
     {

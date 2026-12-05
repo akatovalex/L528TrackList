@@ -1,10 +1,10 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
@@ -16,6 +16,13 @@ public partial class MainWindow : Window
     private const int DbtDeviceArrival = 0x8000;
     private const int DbtDeviceRemoveComplete = 0x8004;
     private const int WmExitSizeMove = 0x0232;
+
+    private static readonly HashSet<string> WindowsReservedNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
 
     private static readonly ScanOrderOption[] OrderOptions =
     {
@@ -35,6 +42,13 @@ public partial class MainWindow : Window
             ScanOrderMode.FatDfsFoldersFirst,
             "FAT: сначала подпапки, затем файлы (DFS)",
             "Вариант прошивки, где при обходе сначала нумеруются вложенные папки, а затем файлы родительской папки.")
+    };
+
+    private static readonly PathModeOption[] PathModeOptions =
+    {
+        new(PathDisplayMode.FullRelativePath, "Полный путь (Папка\\Подпапка\\Файл.mp3)"),
+        new(PathDisplayMode.ParentAndFileName, "Вышестоящий каталог (Подпапка\\Файл.mp3)"),
+        new(PathDisplayMode.FileNameOnly, "Только название файла (Файл.mp3)")
     };
 
     private readonly AppSettings _settings;
@@ -69,15 +83,23 @@ public partial class MainWindow : Window
         OrderModeComboBox.SelectedItem = OrderOptions.FirstOrDefault(o => o.Mode == _settings.OrderMode) ?? OrderOptions[0];
         UpdateOrderHint();
 
+        PathModeComboBox.ItemsSource = PathModeOptions;
+        PathModeComboBox.SelectedItem = PathModeOptions.FirstOrDefault(o => o.Mode == _settings.PathMode) ?? PathModeOptions[0];
+
         CompactPrintCheck.IsChecked = _settings.CompactPrint;
+        GroupByFolderCheck.IsChecked = _settings.GroupByFolder;
+        ShowDurationCheck.IsChecked = _settings.ShowDuration;
+        ShowArtistCheck.IsChecked = _settings.ShowArtist;
+
         ExtMp3Check.IsChecked = _settings.ExtMp3;
         ExtWmaCheck.IsChecked = _settings.ExtWma;
         ExtWavCheck.IsChecked = _settings.ExtWav;
         ExtFlacCheck.IsChecked = _settings.ExtFlac;
         PadZerosCheck.IsChecked = _settings.PadZeros;
         IncludeHiddenCheck.IsChecked = _settings.IncludeHidden;
-        PrintFolderSeparatorsCheck.IsChecked = _settings.PrintFolderSeparators;
 
+        PrintPageNumbersCheck.IsChecked = _settings.PrintPageNumbers;
+        PrintFolderSeparatorsCheck.IsChecked = _settings.PrintFolderSeparators;
         PrintColumnsComboBox.SelectedIndex = _settings.PrintColumns == 2 ? 1 : 0;
 
         int fontIdx = _settings.PrintFontSize switch
@@ -229,11 +251,26 @@ public partial class MainWindow : Window
         var extensions = _settings.GetActiveExtensions();
         bool includeHidden = _settings.IncludeHidden;
         bool padZeros = _settings.PadZeros;
+        bool readDuration = _settings.ShowDuration;
+        bool readArtist = _settings.ShowArtist;
+
+        var progress = new Progress<string>(msg =>
+        {
+            if (!ct.IsCancellationRequested)
+                StatusText.Text = msg;
+        });
 
         try
         {
-            var result = await Task.Run(
-                () => FatAudioScanner.Scan(sourcePath, mode, extensions, includeHidden, padZeros, ct),
+            var result = await FatAudioScanner.ScanStaAsync(
+                sourcePath,
+                mode,
+                extensions,
+                includeHidden,
+                padZeros,
+                readDuration,
+                readArtist,
+                progress,
                 ct);
 
             if (ct.IsCancellationRequested)
@@ -245,6 +282,11 @@ public partial class MainWindow : Window
             if (isNtfs)
             {
                 FsWarningText.Text = "Файловая система NTFS отдаёт файлы по алфавиту. Приёмник L-528 работает с флешками FAT32/FAT16.";
+                FsWarningBanner.Visibility = Visibility.Visible;
+            }
+            else if (result.TrackLimitReached)
+            {
+                FsWarningText.Text = "Достигнут безопасный предел сканирования (200 000 файлов). Часть накопителя не вошла в список.";
                 FsWarningBanner.Visibility = Visibility.Visible;
             }
             else
@@ -280,18 +322,23 @@ public partial class MainWindow : Window
             return;
         }
 
-        _currentRows = TrackCompactor.BuildRows(_currentScan.Tracks, _settings.CompactPrint);
+        _currentRows = TrackCompactor.BuildRows(_currentScan.Tracks, _settings);
         ApplyFilter();
 
-        string countPart = _settings.CompactPrint && _currentRows.Count != _currentScan.Tracks.Count
-            ? $"Строк: {_currentRows.Count} (из {_currentScan.Tracks.Count} треков)"
+        int trackRowCount = _currentRows.Count(r => !r.IsGroupHeader);
+        string countPart = _settings.CompactPrint && trackRowCount != _currentScan.Tracks.Count
+            ? $"Строк: {trackRowCount} (из {_currentScan.Tracks.Count})"
             : $"Треков: {_currentScan.Tracks.Count}";
+
+        string durPart = _settings.ShowDuration && _currentScan.TotalDuration is TimeSpan total
+            ? $" • {AudioMetadataReader.FormatDuration(total)}"
+            : string.Empty;
 
         string skippedNote = _currentScan.SkippedFolders > 0
             ? $" • пропущено папок: {_currentScan.SkippedFolders}"
             : string.Empty;
 
-        StatusText.Text = $"{countPart} • {_currentScan.FileSystem} • {GetOrderShortTitle(_currentScan.Mode)}{skippedNote}";
+        StatusText.Text = $"{countPart}{durPart} • {_currentScan.FileSystem} • {GetOrderShortTitle(_currentScan.Mode)}{skippedNote}";
         SetExportButtonsEnabled(_currentRows.Count > 0);
 
         if (!_settings.HasManualHeight && TabListBtn.IsChecked == true)
@@ -309,9 +356,7 @@ public partial class MainWindow : Window
         }
 
         var query = SearchBox.Text.Trim();
-        List<OutputRow> view = string.IsNullOrEmpty(query)
-            ? _currentRows
-            : _currentRows.Where(r => r.MatchesQuery(query)).ToList();
+        var view = TrackCompactor.FilterRows(_currentRows, query);
 
         TracksListBox.ItemsSource = view;
         if (view.Count == 0)
@@ -332,7 +377,7 @@ public partial class MainWindow : Window
         _isAutoFittingHeight = true;
         try
         {
-            double baseChromeDip = 212 + (FsWarningBanner.Visibility == Visibility.Visible ? 42 : 0);
+            double baseChromeDip = 216 + (FsWarningBanner.Visibility == Visibility.Visible ? 42 : 0);
             double rowsHeightDip = Math.Clamp(itemCount, 6, 26) * 26.5 + 16;
             WindowPlacementHelper.FitHeightToContent(this, baseChromeDip + rowsHeightDip);
         }
@@ -400,14 +445,52 @@ public partial class MainWindow : Window
         await RefreshDrivesAndScanAsync(selected);
     }
 
-    private void CompactPrintCheck_Click(object sender, RoutedEventArgs e)
+    private void QuickToggle_Click(object sender, RoutedEventArgs e)
     {
         if (_isInitializing)
             return;
 
         _settings.CompactPrint = CompactPrintCheck.IsChecked == true;
+        _settings.GroupByFolder = GroupByFolderCheck.IsChecked == true;
         SettingsStore.Save(_settings);
         RebuildOutputRows();
+    }
+
+    private void DisplaySetting_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing)
+            return;
+
+        if (PathModeComboBox.SelectedItem is PathModeOption opt)
+            _settings.PathMode = opt.Mode;
+
+        SettingsStore.Save(_settings);
+        RebuildOutputRows();
+    }
+
+    private async void MetadataSetting_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing)
+            return;
+
+        _settings.ShowDuration = ShowDurationCheck.IsChecked == true;
+        _settings.ShowArtist = ShowArtistCheck.IsChecked == true;
+        SettingsStore.Save(_settings);
+
+        bool needRescan = _currentScan is not null &&
+                          ((_settings.ShowDuration && !_currentScan.DurationLoaded) ||
+                           (_settings.ShowArtist && !_currentScan.ArtistLoaded));
+
+        if (needRescan)
+        {
+            var path = GetSelectedSourcePath();
+            if (!string.IsNullOrWhiteSpace(path))
+                await ScanCurrentSourceAsync(path);
+        }
+        else
+        {
+            RebuildOutputRows();
+        }
     }
 
     private void PrintButton_Click(object sender, RoutedEventArgs e)
@@ -417,7 +500,8 @@ public partial class MainWindow : Window
 
         try
         {
-            if (PrintAndExportService.PrintTracks(_currentScan, _currentRows, _settings, GetOrderShortTitle(_currentScan.Mode)))
+            double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            if (PrintAndExportService.PrintTracks(_currentScan, _currentRows, _settings, GetOrderShortTitle(_currentScan.Mode), dpi))
                 ShowFeedback("Отправлено на печать");
         }
         catch (Exception ex)
@@ -515,24 +599,8 @@ public partial class MainWindow : Window
         if (TracksListBox.SelectedItem is not OutputRow row)
             return;
 
-        if (!FatAudioScanner.IsSafeLocalPath(row.FirstFullPath) || !File.Exists(row.FirstFullPath))
-            return;
-
-        try
-        {
-            var psi = new ProcessStartInfo
-            {
-                FileName = "explorer.exe",
-                UseShellExecute = false
-            };
-            psi.ArgumentList.Add("/select,");
-            psi.ArgumentList.Add(row.FirstFullPath);
-            Process.Start(psi);
-        }
-        catch
-        {
-            ShowFeedback("Не удалось открыть Проводник");
-        }
+        if (!AudioMetadataReader.RevealInExplorer(row.FirstFullPath))
+            ShowFeedback("Файл недоступен");
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -601,6 +669,7 @@ public partial class MainWindow : Window
             _settings.PrintFontSize = size;
         }
 
+        _settings.PrintPageNumbers = PrintPageNumbersCheck.IsChecked == true;
         _settings.PrintFolderSeparators = PrintFolderSeparatorsCheck.IsChecked == true;
         SettingsStore.Save(_settings);
     }
@@ -674,8 +743,9 @@ public partial class MainWindow : Window
 
     private static string BuildDefaultExportName(ScanResult scan, string ext)
     {
-        var safeLabel = string.Concat(scan.VolumeLabel.Where(c => !Path.GetInvalidFileNameChars().Contains(c))).Trim();
-        if (string.IsNullOrWhiteSpace(safeLabel))
+        var invalid = Path.GetInvalidFileNameChars();
+        var safeLabel = string.Concat(scan.VolumeLabel.Where(c => !invalid.Contains(c))).Trim().TrimEnd('.');
+        if (string.IsNullOrWhiteSpace(safeLabel) || WindowsReservedNames.Contains(safeLabel))
             safeLabel = "USB";
         return $"L528_{safeLabel}_{DateTime.Now:yyyy-MM-dd}.{ext}";
     }
