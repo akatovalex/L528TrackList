@@ -333,7 +333,7 @@
                             <ListBox.ItemContainerStyle>
                                 <Style TargetType="ListBoxItem">
                                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                    <Setter Property="Padding" Value="6,3" />
+                                    <Setter Property="Padding" Value="4,2" />
                                     <Setter Property="Background" Value="Transparent" />
                                     <Setter Property="BorderThickness" Value="0" />
                                     <Setter Property="Template">
@@ -369,27 +369,39 @@
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <Grid ToolTip="{Binding DisplayLine}">
-                                        <!-- Заголовок группы (каталога) -->
+                                        <!-- 1. Заголовок многоуровневого каталога -->
                                         <Border x:Name="GroupHeaderBorder"
                                                 Visibility="Collapsed"
-                                                Background="#1F2430"
+                                                Background="#202634"
                                                 BorderBrush="{StaticResource AccentBrush}"
-                                                BorderThickness="2.5,0,0,0"
-                                                CornerRadius="3"
-                                                Padding="8,4"
-                                                Margin="0,3,0,1">
+                                                BorderThickness="3,0,0,0"
+                                                CornerRadius="4"
+                                                Padding="8,4.5"
+                                                Margin="{Binding GroupIndentMargin}">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0"
+                                                <Path Grid.Column="0"
+                                                      Data="M 1.5,3.5 C 1.5,2.7 2.2,2 3,2 L 6.2,2 L 7.6,3.6 L 13,3.6 C 13.8,3.6 14.5,4.3 14.5,5.1 L 14.5,11.5 C 14.5,12.3 13.8,13 13,13 L 3,13 C 2.2,13 1.5,12.3 1.5,11.5 Z"
+                                                      Width="13" Height="13"
+                                                      Stretch="Uniform"
+                                                      Fill="#2C4975"
+                                                      Stroke="{StaticResource AccentBrush}"
+                                                      StrokeThickness="1.2"
+                                                      StrokeLineJoin="Round"
+                                                      VerticalAlignment="Center"
+                                                      Margin="0,0,7,0" />
+                                                <TextBlock Grid.Column="1"
                                                            Text="{Binding PathLabel}"
                                                            FontSize="12.5"
                                                            FontWeight="SemiBold"
                                                            Foreground="{StaticResource TextPrimary}"
-                                                           TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Grid.Column="1"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="2"
                                                            Text="{Binding GroupMetaLabel}"
                                                            FontFamily="Consolas"
                                                            FontSize="11.5"
@@ -399,8 +411,69 @@
                                             </Grid>
                                         </Border>
 
-                                        <!-- Строка трека / диапазона -->
-                                        <Grid x:Name="TrackRowGrid" Margin="2,1">
+                                        <!-- 2. Каталог, свёрнутый в одну строку -->
+                                        <Border x:Name="CollapsedFolderBorder"
+                                                Visibility="Collapsed"
+                                                Background="#1B212E"
+                                                BorderBrush="#3D82E6"
+                                                BorderThickness="3,0,0,0"
+                                                CornerRadius="4"
+                                                Padding="8,4.5"
+                                                Margin="{Binding CollapsedFolderIndentMargin}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <Path Grid.Column="0"
+                                                      Data="M 1.5,3.5 C 1.5,2.7 2.2,2 3,2 L 6.2,2 L 7.6,3.6 L 13,3.6 C 13.8,3.6 14.5,4.3 14.5,5.1 L 14.5,11.5 C 14.5,12.3 13.8,13 13,13 L 3,13 C 2.2,13 1.5,12.3 1.5,11.5 Z"
+                                                      Width="13" Height="13"
+                                                      Stretch="Uniform"
+                                                      Fill="#263E66"
+                                                      Stroke="#5EA2FF"
+                                                      StrokeThickness="1.2"
+                                                      StrokeLineJoin="Round"
+                                                      VerticalAlignment="Center"
+                                                      Margin="0,0,7,0" />
+
+                                                <TextBlock Grid.Column="1"
+                                                           FontSize="12.5"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center">
+                                                    <Run Text="{Binding PrefixPathLabel, Mode=OneWay}"
+                                                         FontWeight="SemiBold"
+                                                         Foreground="{StaticResource TextPrimary}" />
+                                                    <Run Text="  " />
+                                                    <Run Text="{Binding NumberBadgeText, Mode=OneWay}"
+                                                         FontFamily="Consolas"
+                                                         FontWeight="SemiBold"
+                                                         Foreground="#7CBAFF"
+                                                         Background="#142642" />
+                                                    <Run Text="  " />
+                                                    <Run Text="{Binding ArtistLabel, Mode=OneWay}"
+                                                         Foreground="{StaticResource TextMuted}"
+                                                         FontStyle="Italic" />
+                                                    <Run Text="{Binding PathLabel, Mode=OneWay}"
+                                                         Foreground="#B8B8C8" />
+                                                    <Run Text="{Binding CountLabel, Mode=OneWay}"
+                                                         Foreground="{StaticResource TextMuted}" />
+                                                </TextBlock>
+
+                                                <TextBlock x:Name="CollapsedDurationText"
+                                                           Grid.Column="2"
+                                                           Text="{Binding DurationLabel}"
+                                                           FontFamily="Consolas"
+                                                           FontSize="11.5"
+                                                           Foreground="{StaticResource TextMuted}"
+                                                           Margin="8,0,0,0"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Border>
+
+                                        <!-- 3. Обычная строка трека / диапазона -->
+                                        <Grid x:Name="TrackRowGrid" Margin="{Binding TrackIndentMargin}">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
@@ -408,7 +481,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
 
-                                            <StackPanel x:Name="NumberPanel" Grid.Column="0" Orientation="Horizontal">
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal">
                                                 <TextBlock Text="{Binding NumberLabel}"
                                                            FontFamily="Consolas"
                                                            FontWeight="SemiBold"
@@ -423,13 +496,6 @@
                                             <TextBlock Grid.Column="1"
                                                        FontSize="12.5"
                                                        TextTrimming="CharacterEllipsis">
-                                                <Run x:Name="PrefixRun"
-                                                     Text="{Binding PrefixPathLabel, Mode=OneWay}"
-                                                     FontWeight="SemiBold"
-                                                     Foreground="{StaticResource TextPrimary}" />
-                                                <Run x:Name="PrefixSepRun"
-                                                     Text=" - "
-                                                     Foreground="{StaticResource TextMuted}" />
                                                 <Run Text="{Binding ArtistLabel, Mode=OneWay}"
                                                      Foreground="{StaticResource TextMuted}"
                                                      FontStyle="Italic" />
@@ -458,28 +524,13 @@
                                             <Setter TargetName="GroupHeaderBorder" Property="Visibility" Value="Visible" />
                                             <Setter TargetName="TrackRowGrid" Property="Visibility" Value="Collapsed" />
                                         </DataTrigger>
-                                        <DataTrigger Binding="{Binding PrefixPathLabel}" Value="">
-                                            <Setter TargetName="PrefixRun" Property="Text" Value="" />
-                                            <Setter TargetName="PrefixSepRun" Property="Text" Value="" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding IndentLevel}" Value="1">
-                                            <Setter TargetName="GroupHeaderBorder" Property="Margin" Value="14,3,0,1" />
-                                            <Setter TargetName="TrackRowGrid" Property="Margin" Value="16,1,2,1" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding IndentLevel}" Value="2">
-                                            <Setter TargetName="GroupHeaderBorder" Property="Margin" Value="28,3,0,1" />
-                                            <Setter TargetName="TrackRowGrid" Property="Margin" Value="30,1,2,1" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding IndentLevel}" Value="3">
-                                            <Setter TargetName="GroupHeaderBorder" Property="Margin" Value="42,3,0,1" />
-                                            <Setter TargetName="TrackRowGrid" Property="Margin" Value="44,1,2,1" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding IndentLevel}" Value="4">
-                                            <Setter TargetName="GroupHeaderBorder" Property="Margin" Value="56,3,0,1" />
-                                            <Setter TargetName="TrackRowGrid" Property="Margin" Value="58,1,2,1" />
+                                        <DataTrigger Binding="{Binding IsCollapsedFolder}" Value="True">
+                                            <Setter TargetName="CollapsedFolderBorder" Property="Visibility" Value="Visible" />
+                                            <Setter TargetName="TrackRowGrid" Property="Visibility" Value="Collapsed" />
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding DurationLabel}" Value="">
                                             <Setter TargetName="DurationText" Property="Visibility" Value="Collapsed" />
+                                            <Setter TargetName="CollapsedDurationText" Property="Visibility" Value="Collapsed" />
                                         </DataTrigger>
                                     </DataTemplate.Triggers>
                                 </DataTemplate>

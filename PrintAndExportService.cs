@@ -11,6 +11,11 @@ namespace L528TrackList;
 
 public static class PrintAndExportService
 {
+    private const string FolderSvgHtml =
+        "<svg class=\"f-ico\" viewBox=\"0 0 16 16\" width=\"12\" height=\"12\" aria-hidden=\"true\">" +
+        "<path d=\"M1.5 3.5c0-.8.7-1.5 1.5-1.5h3.2l1.4 1.6H13c.8 0 1.5.7 1.5 1.5v6.4c0 .8-.7 1.5-1.5 1.5H3c-.8 0-1.5-.7-1.5-1.5z\" " +
+        "fill=\"#dbeafe\" stroke=\"#2563eb\" stroke-width=\"1.2\" stroke-linejoin=\"round\"/></svg>";
+
     private sealed class NumberedDocumentPaginator : DocumentPaginator
     {
         private readonly DocumentPaginator _inner;
@@ -163,12 +168,15 @@ public static class PrintAndExportService
         };
 
         var accentBlue = new SolidColorBrush(Color.FromRgb(29, 78, 216));
-        var headerBg = new SolidColorBrush(Color.FromRgb(241, 245, 249));
-        var groupBg = new SolidColorBrush(Color.FromRgb(248, 250, 252));
-        var groupBorder = new SolidColorBrush(Color.FromRgb(59, 130, 246));
+        var headerBg = new SolidColorBrush(Color.FromRgb(236, 242, 250));
+        var groupBg = new SolidColorBrush(Color.FromRgb(238, 243, 251));
+        var groupBorder = new SolidColorBrush(Color.FromRgb(37, 99, 235));
+        var collapsedBg = new SolidColorBrush(Color.FromRgb(243, 246, 252));
+        var collapsedBorder = new SolidColorBrush(Color.FromRgb(59, 130, 246));
+        var badgeBg = new SolidColorBrush(Color.FromRgb(219, 234, 254));
         var mutedBrush = new SolidColorBrush(Color.FromRgb(100, 116, 139));
+        var secondaryTextBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85));
         var artistBrush = new SolidColorBrush(Color.FromRgb(71, 85, 105));
-        var prefixBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59));
         var separatorBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240));
         var monoFont = new FontFamily("Consolas");
 
@@ -206,17 +214,17 @@ public static class PrintAndExportService
             {
                 var gp = new Paragraph
                 {
-                    Margin = new Thickness(indentPx, row.IndentLevel == 0 ? 7 : 4, 0, 2),
+                    Margin = new Thickness(indentPx, row.IndentLevel == 0 ? 7.5 : 4.5, 0, 2),
                     Padding = new Thickness(7, 3.5, 7, 3.5),
                     Background = groupBg,
                     BorderBrush = groupBorder,
-                    BorderThickness = new Thickness(2.5, 0, 0, 0.5),
+                    BorderThickness = new Thickness(3, 0, 0, 0.75),
                     KeepTogether = true,
                     KeepWithNext = true
                 };
                 gp.Inlines.Add(new Run(row.PathLabel)
                 {
-                    FontWeight = FontWeights.SemiBold,
+                    FontWeight = FontWeights.Bold,
                     FontSize = settings.PrintFontSize + 0.3
                 });
                 if (!string.IsNullOrEmpty(row.GroupMetaLabel))
@@ -230,6 +238,71 @@ public static class PrintAndExportService
                 }
 
                 doc.Blocks.Add(gp);
+                prevFolder = row.FolderPath;
+                continue;
+            }
+
+            if (row.IsCollapsedFolder)
+            {
+                var cp = new Paragraph
+                {
+                    Margin = new Thickness(indentPx, row.IndentLevel == 0 ? 6.5 : 3.5, 0, 2),
+                    Padding = new Thickness(7, 3.2, 7, 3.2),
+                    Background = collapsedBg,
+                    BorderBrush = collapsedBorder,
+                    BorderThickness = new Thickness(3, 0, 0, 0.6),
+                    LineHeight = settings.PrintFontSize * 1.34,
+                    KeepTogether = true
+                };
+
+                cp.Inlines.Add(new Run(row.PrefixPathLabel)
+                {
+                    FontWeight = FontWeights.Bold,
+                    FontSize = settings.PrintFontSize + 0.2
+                });
+                cp.Inlines.Add(new Run("  "));
+                cp.Inlines.Add(new Run($" {row.NumberLabel} ")
+                {
+                    FontFamily = monoFont,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = accentBlue,
+                    Background = badgeBg
+                });
+                cp.Inlines.Add(new Run("  "));
+
+                if (!string.IsNullOrEmpty(row.ArtistLabel))
+                {
+                    cp.Inlines.Add(new Run(row.ArtistLabel)
+                    {
+                        Foreground = artistBrush,
+                        FontStyle = FontStyles.Italic
+                    });
+                }
+
+                cp.Inlines.Add(new Run(row.PathLabel)
+                {
+                    Foreground = secondaryTextBrush
+                });
+
+                if (!string.IsNullOrEmpty(row.CountLabel))
+                {
+                    cp.Inlines.Add(new Run(row.CountLabel)
+                    {
+                        Foreground = mutedBrush
+                    });
+                }
+
+                if (!string.IsNullOrEmpty(row.DurationLabel))
+                {
+                    cp.Inlines.Add(new Run($"  [{row.DurationLabel}]")
+                    {
+                        FontFamily = monoFont,
+                        Foreground = mutedBrush,
+                        FontSize = Math.Max(7.5, settings.PrintFontSize - 0.6)
+                    });
+                }
+
+                doc.Blocks.Add(cp);
                 prevFolder = row.FolderPath;
                 continue;
             }
@@ -248,15 +321,6 @@ public static class PrintAndExportService
                 LineHeight = settings.PrintFontSize * 1.34,
                 KeepTogether = true
             };
-
-            if (!string.IsNullOrEmpty(row.PrefixPathLabel))
-            {
-                p.Inlines.Add(new Run($"{row.PrefixPathLabel} — ")
-                {
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = prefixBrush
-                });
-            }
 
             p.Inlines.Add(new Run($"{row.NumberLabel} ")
             {
@@ -331,7 +395,7 @@ public static class PrintAndExportService
         string metaSummary = BuildSummaryLine(scan, rows, settings, modeTitle);
         string footerLabel = $"L-528 • {scan.VolumeLabel} • {DateTime.Now:dd.MM.yyyy}".Replace("\\", "\\\\").Replace("\"", "\\\"");
 
-        var sb = new StringBuilder(rows.Count * 150);
+        var sb = new StringBuilder(rows.Count * 160);
         sb.AppendLine("<!DOCTYPE html>");
         sb.AppendLine("<html lang=\"ru\">");
         sb.AppendLine("<head>");
@@ -349,18 +413,22 @@ public static class PrintAndExportService
         sb.AppendLine("}");
         sb.AppendLine("* { box-sizing: border-box; }");
         sb.AppendLine($"body {{ font-family: 'Segoe UI', Arial, sans-serif; font-size: {fontSizeCss}pt; color: #0f172a; margin: 18px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}");
-        sb.AppendLine(".header { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #f1f5f9; border-left: 4px solid #1d4ed8; padding: 10px 14px; border-radius: 4px; margin-bottom: 12px; }");
+        sb.AppendLine(".header { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #ecf2fa; border-left: 4px solid #1d4ed8; padding: 10px 14px; border-radius: 4px; margin-bottom: 12px; }");
         sb.AppendLine(".title { font-size: 1.22em; font-weight: 700; color: #0f172a; }");
         sb.AppendLine(".meta { color: #475569; font-size: 0.88em; margin-top: 3px; }");
         sb.AppendLine(".btn { padding: 7px 16px; font-size: 13px; font-weight: 600; cursor: pointer; background: #1d4ed8; color: #fff; border: none; border-radius: 6px; white-space: nowrap; }");
         sb.AppendLine(".btn:hover { background: #1e40af; }");
         sb.AppendLine($".list {{ column-count: {cols}; column-gap: 20px; }}");
-        sb.AppendLine(".group { break-inside: avoid; break-after: avoid; page-break-after: avoid; background: #f8fafc; border-left: 3px solid #3b82f6; border-bottom: 1px solid #e2e8f0; padding: 4px 8px; margin: 7px 0 3px 0; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; border-radius: 2px; }");
+        sb.AppendLine(".f-ico { flex-shrink: 0; vertical-align: -1.5px; margin-right: 5px; }");
+        sb.AppendLine(".group { break-inside: avoid; break-after: avoid; page-break-after: avoid; background: #eef3fb; border-left: 3.5px solid #2563eb; border-bottom: 1px solid #cbd5e1; padding: 4.5px 8px; margin: 7.5px 0 3px 0; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; border-radius: 3px; }");
         sb.AppendLine(".group-title { font-weight: 700; color: #0f172a; overflow-wrap: anywhere; }");
         sb.AppendLine(".group-meta { font-family: Consolas, 'Courier New', monospace; font-size: 0.88em; color: #64748b; white-space: nowrap; }");
+        sb.AppendLine(".folder-row { break-inside: avoid; display: flex; align-items: baseline; gap: 6px; background: #f3f6fc; border-left: 3.5px solid #3b82f6; border-top: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #cbd5e1; border-radius: 3px; padding: 3.8px 8px; margin: 6px 0 3px 0; line-height: 1.32; }");
+        sb.AppendLine(".folder-row .prefix { font-weight: 700; color: #0f172a; }");
+        sb.AppendLine(".folder-row .sub-file { color: #334155; }");
+        sb.AppendLine(".num-badge { display: inline-block; font-family: Consolas, 'Courier New', monospace; font-weight: 700; color: #1d4ed8; background: #dbeafe; padding: 0 5px; border-radius: 3px; margin: 0 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }");
         sb.AppendLine(".row { break-inside: avoid; display: flex; align-items: baseline; gap: 6px; padding: 2.2px 2px; border-bottom: 1px solid #f1f5f9; line-height: 1.32; }");
         sb.AppendLine(".row.sep { border-top: 1px solid #cbd5e1; margin-top: 5px; padding-top: 4px; }");
-        sb.AppendLine(".prefix { font-weight: 600; color: #1e293b; }");
         sb.AppendLine(".num { font-family: Consolas, 'Courier New', monospace; font-weight: 700; color: #1d4ed8; white-space: nowrap; font-variant-numeric: tabular-nums; }");
         sb.AppendLine(".main { flex: 1; min-width: 0; overflow-wrap: anywhere; }");
         sb.AppendLine(".artist { color: #475569; font-style: italic; }");
@@ -388,9 +456,30 @@ public static class PrintAndExportService
             if (row.IsGroupHeader)
             {
                 sb.Append($"<div class=\"group\"{indentAttr}>");
-                sb.Append($"<span class=\"group-title\">{WebUtility.HtmlEncode(row.PathLabel)}</span>");
+                sb.Append($"<span class=\"group-title\">{FolderSvgHtml}{WebUtility.HtmlEncode(row.PathLabel)}</span>");
                 if (!string.IsNullOrEmpty(row.GroupMetaLabel))
                     sb.Append($"<span class=\"group-meta\">{WebUtility.HtmlEncode(row.GroupMetaLabel)}</span>");
+                sb.AppendLine("</div>");
+                prevFolder = row.FolderPath;
+                continue;
+            }
+
+            if (row.IsCollapsedFolder)
+            {
+                sb.Append($"<div class=\"folder-row\"{indentAttr}>");
+                sb.Append("<span class=\"main\">");
+                sb.Append($"{FolderSvgHtml}<span class=\"prefix\">{WebUtility.HtmlEncode(row.PrefixPathLabel)}</span>");
+                sb.Append($"<span class=\"num-badge\">{WebUtility.HtmlEncode(row.NumberLabel)}</span>");
+                sb.Append("<span class=\"sub-file\">");
+                if (!string.IsNullOrEmpty(row.ArtistLabel))
+                    sb.Append($"<span class=\"artist\">{WebUtility.HtmlEncode(row.ArtistLabel)}</span>");
+                sb.Append(WebUtility.HtmlEncode(row.PathLabel));
+                sb.Append("</span>");
+                if (!string.IsNullOrEmpty(row.CountLabel))
+                    sb.Append($"<span class=\"cnt\">{WebUtility.HtmlEncode(row.CountLabel)}</span>");
+                sb.Append("</span>");
+                if (!string.IsNullOrEmpty(row.DurationLabel))
+                    sb.Append($"<span class=\"dur\">{WebUtility.HtmlEncode(row.DurationLabel)}</span>");
                 sb.AppendLine("</div>");
                 prevFolder = row.FolderPath;
                 continue;
@@ -405,8 +494,6 @@ public static class PrintAndExportService
 
             sb.Append($"<div class=\"{cls}\"{indentAttr}>");
             sb.Append("<span class=\"main\">");
-            if (!string.IsNullOrEmpty(row.PrefixPathLabel))
-                sb.Append($"<span class=\"prefix\">{WebUtility.HtmlEncode(row.PrefixPathLabel)} — </span>");
             sb.Append($"<span class=\"num\">{WebUtility.HtmlEncode(row.NumberLabel)}</span> - ");
             if (!string.IsNullOrEmpty(row.ArtistLabel))
                 sb.Append($"<span class=\"artist\">{WebUtility.HtmlEncode(row.ArtistLabel)}</span>");
@@ -443,6 +530,13 @@ public static class PrintAndExportService
                     sb.AppendLine();
                 sb.Append(indent);
                 sb.AppendLine($"=== {row.DisplayLine} ===");
+            }
+            else if (row.IsCollapsedFolder)
+            {
+                if (!firstLine && row.IndentLevel == 0)
+                    sb.AppendLine();
+                sb.Append(indent);
+                sb.AppendLine(row.DisplayLine);
             }
             else
             {

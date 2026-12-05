@@ -1,3 +1,5 @@
+using System.Windows;
+
 namespace L528TrackList;
 
 public enum ScanOrderMode
@@ -57,9 +59,12 @@ public sealed class OutputRow
     public required string FirstFullPath { get; init; }
     public required string FolderPath { get; init; }
 
-    public bool IsIndented => IndentLevel > 0;
-    public double IndentLeftMargin => IndentLevel * 14.0;
-    public int IndentLeftPx => IndentLevel * 12;
+    public bool IsCollapsedFolder => !IsGroupHeader && !string.IsNullOrEmpty(PrefixPathLabel);
+    public string NumberBadgeText => $" {NumberLabel} ";
+
+    public Thickness GroupIndentMargin => new(IndentLevel * 14.0, IndentLevel == 0 ? 4.0 : 2.5, 0, 1.5);
+    public Thickness CollapsedFolderIndentMargin => new(IndentLevel * 14.0, IndentLevel == 0 ? 3.5 : 2.0, 0, 1.5);
+    public Thickness TrackIndentMargin => new(IndentLevel * 14.0 + 2.0, 1.0, 2.0, 1.0);
 
     public string DisplayLine
     {
@@ -69,8 +74,8 @@ public sealed class OutputRow
                 return string.IsNullOrEmpty(GroupMetaLabel) ? PathLabel : $"{PathLabel} [{GroupMetaLabel}]";
 
             string dur = string.IsNullOrEmpty(DurationLabel) ? string.Empty : $"  [{DurationLabel}]";
-            if (!string.IsNullOrEmpty(PrefixPathLabel))
-                return $"{PrefixPathLabel} - {NumberLabel} - {ArtistLabel}{PathLabel}{CountLabel}{dur}";
+            if (IsCollapsedFolder)
+                return $"[{PrefixPathLabel}] {NumberLabel} - {ArtistLabel}{PathLabel}{CountLabel}{dur}";
 
             return $"{NumberLabel} - {ArtistLabel}{PathLabel}{CountLabel}{dur}";
         }
